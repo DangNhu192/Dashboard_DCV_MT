@@ -845,6 +845,40 @@ function renderAlertsTable() {
   tbody.innerHTML = html.join("");
 }
 
+function recomputeAndApplyAlertFields(selectedFields) {
+  const fieldsArr = Array.isArray(selectedFields) ? selectedFields : [];
+  const nextAlerts = [];
+  (allDossiers || []).forEach((item) => {
+    if (item.formulaStatus === HSMC.PROGRESS.OVERDUE || item.formulaStatus === HSMC.PROGRESS.NEAR) {
+      if (fieldsArr.length === 0 || fieldsArr.includes(item.tenLinhVuc)) {
+        nextAlerts.push(Object.assign({}, item, {
+          alertStatus: item.formulaStatus === HSMC.PROGRESS.OVERDUE ? "HẾT HẠN" : "SẮP HẾT HẠN"
+        }));
+      }
+    }
+  });
+  nextAlerts.sort((a, b) => {
+    if (a.alertStatus !== b.alertStatus) return a.alertStatus === "HẾT HẠN" ? -1 : 1;
+    const am = a.remainingMinutes !== null && a.remainingMinutes !== undefined ? a.remainingMinutes : (a.remainingDays || 0) * 1440;
+    const bm = b.remainingMinutes !== null && b.remainingMinutes !== undefined ? b.remainingMinutes : (b.remainingDays || 0) * 1440;
+    return am - bm;
+  });
+  currentAlerts = nextAlerts;
+  const expired = currentAlerts.filter((a) => a.alertStatus === "HẾT HẠN").length;
+  const warning = currentAlerts.length - expired;
+  const expEl = document.getElementById("badge-expired");
+  const warnEl = document.getElementById("badge-warning");
+  const totEl = document.getElementById("badge-total-alerts");
+  const navEl = document.getElementById("nav-alert-count");
+  if (expEl) expEl.textContent = `● Hết hạn: ${fmtNum(expired)}`;
+  if (warnEl) warnEl.textContent = `▲ Sắp hết hạn: ${fmtNum(warning)}`;
+  if (totEl) totEl.textContent = `Tổng cảnh báo: ${fmtNum(currentAlerts.length)}`;
+  if (navEl) navEl.textContent = fmtNum(currentAlerts.length);
+  storageSet({ selectedFields: fieldsArr, currentAlerts });
+  populateLookupDropdowns();
+  renderAlertsTable();
+}
+
 // ----------------------------------------------------
 // TAB 2: TRA CỨU
 // ----------------------------------------------------
@@ -2766,6 +2800,7 @@ function loadAllData(callback) {
   Storage.get([
     "currentAlerts", "allDossiers", "lastCheckTime", "lastSheetUrl", "sheetUrl", "lastCheckError", "checkInterval",
     "columnMapping", "enableStepTracking", "stepDefinitions", "sheetHeaders", "selectedSheets",
+    "availableFields", "selectedFields",
     "extraHolidays", "autoHolidays", "assignmentMeta",
     "assignmentSheetName", "assignmentCodeCol", "assignmentAssigneeCol", "googleOAuthClientId"
   ], (data) => {
@@ -2836,6 +2871,14 @@ function loadAllData(callback) {
     } else {
       sourceEl.textContent = "Nguồn: Chưa cấu hình Google Sheets";
     }
+
+    const availFieldsForAlerts = (Array.isArray(data.availableFields) && data.availableFields.length)
+      ? data.availableFields
+      : uniqueSorted(allDossiers, "tenLinhVuc");
+    const selFieldsForAlerts = Array.isArray(data.selectedFields)
+      ? data.selectedFields
+      : (Array.isArray(HSMC.DEFAULT_SELECTED_FIELDS) ? HSMC.DEFAULT_SELECTED_FIELDS : availFieldsForAlerts);
+    renderCheckboxList("settings-fields-container", availFieldsForAlerts, selFieldsForAlerts, "field");
 
     populateLookupDropdowns();
     renderAlertsTable();
@@ -3156,8 +3199,36 @@ document.addEventListener("DOMContentLoaded", () => {
     });
     updateCheckboxCountBadge("settings-sheet-count-badge", n, boxes.length);
   });
-  on("settings-btn-select-all-fields", "click", () => setAllCheckboxes("settings-fields-container", "settings-field-count-badge", true));
-  on("settings-btn-deselect-all-fields", "click", () => setAllCheckboxes("settings-fields-container", "settings-field-count-badge", false));
+  on("settings-btn-select-all-fields", "click", () => {
+    setAllCheckboxes("settings-fields-container", "settings-field-count-badge", true);
+    recomputeAndApplyAlertFields(getSelectedCheckboxes("settings-fields-container"));
+  });
+  on("settings-btn-deselect-all-fields", "click", () => {
+    setAllCheckboxes("settings-fields-container", "settings-field-count-badge", false);
+    recomputeAndApplyAlertFields(getSelectedCheckboxes("settings-fields-container"));
+  });
+  on("settings-btn-default-fields", "click", () => {
+    const defaults = Array.isArray(HSMC.DEFAULT_SELECTED_FIELDS) ? HSMC.DEFAULT_SELECTED_FIELDS : [];
+    const boxes = document.querySelectorAll("#settings-fields-container input[type='checkbox']");
+    let n = 0;
+    boxes.forEach((cb) => {
+      cb.checked = defaults.includes(cb.value);
+      if (cb.checked) n++;
+    });
+    updateCheckboxCountBadge("settings-field-count-badge", n, boxes.length);
+    recomputeAndApplyAlertFields(getSelectedCheckboxes("settings-fields-container"));
+  });
+  on("settings-fields-container", "change", () => {
+    recomputeAndApplyAlertFields(getSelectedCheckboxes("settings-fields-container"));
+  });
+  on("settings-btn-goto-alerts-fields", "click", () => {
+    switchTab("alerts");
+    const panel = document.getElementById("alerts-fields-panel");
+    if (panel) {
+      panel.open = true;
+      panel.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
+  });
   on("settings-btn-select-all-statuses", "click", () => setAllCheckboxes("settings-statuses-container", "settings-status-count-badge", true));
   on("settings-btn-deselect-all-statuses", "click", () => setAllCheckboxes("settings-statuses-container", "settings-status-count-badge", false));
   on("settings-btn-select-default-statuses", "click", () => {

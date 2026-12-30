@@ -1609,6 +1609,24 @@
         </div>
       </div>
 
+      <details class="card" id="alerts-fields-panel" style="margin: 0 0 12px 0; padding: 10px 14px;">
+        <summary style="cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 8px; font-weight: 600; font-size: 13.5px; list-style: none;">
+          <span>📂 Lĩnh vực cần cảnh báo (Cột D)</span>
+          <span id="settings-field-count-badge" class="badge-pill badge-total" style="font-size: 11px; padding: 2px 8px;">0 đã chọn</span>
+        </summary>
+        <div style="margin-top: 10px;">
+          <div class="card-actions" style="margin-bottom: 8px;">
+            <button type="button" id="settings-btn-select-all-fields" class="btn btn-secondary btn-sm">Chọn tất cả</button>
+            <button type="button" id="settings-btn-deselect-all-fields" class="btn btn-secondary btn-sm">Bỏ chọn tất cả</button>
+            <button type="button" id="settings-btn-default-fields" class="btn btn-secondary btn-sm">Mặc định</button>
+          </div>
+          <div id="settings-fields-container" class="checkbox-grid">
+            <div class="muted" style="padding: 10px;">Chưa có danh sách lĩnh vực. Hãy dán link sheet và bấm nút Quét bên Cài đặt.</div>
+          </div>
+          <div class="hint">Không chọn lĩnh vực nào = cảnh báo tất cả lĩnh vực. Thay đổi được áp dụng và lưu tự động ngay tại đây.</div>
+        </div>
+      </details>
+
       <div class="table-container">
         <table>
           <thead>
@@ -2306,20 +2324,15 @@
           </div>
         </div>
 
-        <!-- 3. Lĩnh vực -->
-        <div class="card">
-          <div class="card-title" style="justify-content: space-between;">
+        <!-- 3. Lĩnh vực (đã chuyển sang tab Cảnh báo) -->
+        <div class="card" style="padding: 12px 16px;">
+          <div class="card-title" style="margin-bottom: 4px;">
             <span>📂 Lĩnh vực cần cảnh báo (Cột D)</span>
-            <span id="settings-field-count-badge" class="badge-pill badge-total" style="font-size: 11px; padding: 2px 8px;">0 đã chọn</span>
           </div>
-          <div class="card-actions">
-            <button type="button" id="settings-btn-select-all-fields" class="btn btn-secondary btn-sm">Chọn tất cả</button>
-            <button type="button" id="settings-btn-deselect-all-fields" class="btn btn-secondary btn-sm">Bỏ chọn tất cả</button>
+          <div style="font-size: 12.5px; color: #475569; display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;">
+            <span>Tùy chọn này đã được chuyển sang tab <b>Cảnh báo</b> để lọc và áp dụng tức thì.</span>
+            <button type="button" id="settings-btn-goto-alerts-fields" class="btn btn-secondary btn-sm">Mở tab Cảnh báo</button>
           </div>
-          <div id="settings-fields-container" class="checkbox-grid">
-            <div class="muted" style="padding: 10px;">Chưa có danh sách lĩnh vực. Hãy dán link sheet và bấm nút Quét bên trên.</div>
-          </div>
-          <div class="hint">Không chọn lĩnh vực nào = cảnh báo tất cả lĩnh vực.</div>
         </div>
 
         <!-- 4. Trạng thái -->
