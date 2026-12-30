@@ -325,6 +325,8 @@ const Storage = {
           checkInterval: HSMC.DEFAULTS.checkInterval,
           extraHolidays: HSMC.DEFAULT_EXTRA_HOLIDAYS,
           columnMapping: null,
+          selectedFields: (HSMC.DEFAULT_SELECTED_FIELDS || []).slice(),
+          selectedStatuses: (HSMC.DEFAULT_ACTIVE_STATUSES || []).slice(),
           enableStepTracking: false,
           stepDefinitions: HSMC.DEFAULT_WORKFLOW_STEPS.map((s) => Object.assign({}, s)),
           assignmentSheetName: HSMC.ASSIGNMENT_SHEET_NAME,
@@ -344,6 +346,12 @@ const Storage = {
       if (data && !data.sheetUrl && HSMC.DEFAULT_SHEET_URL) {
         data.sheetUrl = HSMC.DEFAULT_SHEET_URL;
         if (!data.lastSheetUrl) data.lastSheetUrl = HSMC.DEFAULT_SHEET_URL;
+      }
+      if (data && data.selectedFields === undefined && Array.isArray(HSMC.DEFAULT_SELECTED_FIELDS)) {
+        data.selectedFields = HSMC.DEFAULT_SELECTED_FIELDS.slice();
+      }
+      if (data && data.selectedStatuses === undefined && Array.isArray(HSMC.DEFAULT_ACTIVE_STATUSES)) {
+        data.selectedStatuses = HSMC.DEFAULT_ACTIVE_STATUSES.slice();
       }
       return data || {};
     } catch (e) {
@@ -1976,8 +1984,11 @@ function loadSettingsIntoForm() {
 
     const availableFields = (data.availableFields && data.availableFields.length) ? data.availableFields : uniqueSorted(allDossiers, "tenLinhVuc");
     const availableStatuses = (data.availableStatuses && data.availableStatuses.length) ? data.availableStatuses : uniqueSorted(allDossiers, "trangThaiHoSo");
-    const defaultSelStatuses = availableStatuses.filter((s) => HSMC.isMonitoredStatusByDefault(s));
-    renderCheckboxList("settings-fields-container", availableFields, (data.selectedFields && data.selectedFields.length) ? data.selectedFields : availableFields, "field");
+    const defaultSelFields = Array.isArray(HSMC.DEFAULT_SELECTED_FIELDS) ? HSMC.DEFAULT_SELECTED_FIELDS : availableFields;
+    const defaultSelStatuses = Array.isArray(HSMC.DEFAULT_ACTIVE_STATUSES) && HSMC.DEFAULT_ACTIVE_STATUSES.length
+      ? HSMC.DEFAULT_ACTIVE_STATUSES
+      : availableStatuses.filter((s) => HSMC.isMonitoredStatusByDefault(s));
+    renderCheckboxList("settings-fields-container", availableFields, (data.selectedFields && data.selectedFields.length) ? data.selectedFields : defaultSelFields, "field");
     renderCheckboxList("settings-statuses-container", availableStatuses, (data.selectedStatuses && data.selectedStatuses.length) ? data.selectedStatuses : defaultSelStatuses, "status");
 
     // Danh sách Sheet theo dõi

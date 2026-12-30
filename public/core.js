@@ -212,16 +212,20 @@
     return !HSMC.isFinalStatus(statusText);
   };
 
-  // Trạng thái Cột L cần đối chiếu thời hạn (mặc định chuẩn - lấy từ dữ liệu thực tế của hệ thống Một cửa)
+  // Lĩnh vực Cột D cần cảnh báo mặc định
+  HSMC.DEFAULT_SELECTED_FIELDS = ["Tài nguyên nước"];
+
+  // Trạng thái Cột L cần đối chiếu thời hạn (mặc định chuẩn - 9/14 trạng thái từ dữ liệu thực tế của hệ thống Một cửa)
   HSMC.DEFAULT_ACTIVE_STATUSES = [
-    "Đang xử lý",
     "Chờ xử lý",
-    "Được tiếp nhận",
-    "Phân công xử lý",
-    "Phê duyệt",
+    "Có kết quả",
     "Duyệt hồ sơ",
+    "Đã có kết quả",
+    "Đang xử lý",
+    "Được tiếp nhận",
     "Mới đăng ký",
-    "Đã có kết quả"
+    "Phân công xử lý",
+    "Phê duyệt"
   ];
 
   // Ngày nghỉ bổ sung năm 2026 cho CB-CC-VC (theo thông báo lịch nghỉ lễ 2026).
