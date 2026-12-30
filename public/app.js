@@ -67,6 +67,8 @@ let webOAuthPendingSource = "";
 let currentModalDossierCode = "";
 let modalSpecialistSaving = false;
 let pendingExportAction = null;
+let pendingExportMissingList = null;
+let returnToExportMissingAfterDetail = false;
 
 // Tab 2: Tra cứu
 let lookupSearch = "";
@@ -1744,9 +1746,31 @@ function buildAnalyticsFilterSummary(now, includeDetailFilters) {
   return parts.join(" · ");
 }
 
-function checkMissingSpecialistsBeforeExport(list, proceedFn) {
+function checkMissingSpecialistsBeforeExport(list, proceedFn, opts) {
+  const isReturn = !!(opts && opts.isReturn);
   const missing = HSMC.findMissingSpecialistDossiers(list);
+  const proceedBtn = document.getElementById("btn-export-proceed-anyway");
+
   if (missing.total === 0) {
+    if (isReturn) {
+      const hostDone = document.getElementById("export-missing-content");
+      if (hostDone) {
+        pendingExportAction = proceedFn;
+        pendingExportMissingList = list;
+        if (proceedBtn) proceedBtn.textContent = "📥 Xuất Excel ngay";
+        hostDone.innerHTML = `
+          <div style="background: #ecfdf5; border: 1px solid #a7f3d0; border-left: 4px solid #059669; border-radius: 7px; padding: 14px 16px; font-size: 13px; line-height: 1.6; color: #065f46;">
+            <div style="font-weight: 700; font-size: 14px;">🎉 Tuyệt vời! Tất cả hồ sơ đã được phân công chuyên viên đầy đủ.</div>
+            <div style="margin-top: 4px;">Bấm <b>📥 Xuất Excel ngay</b> bên dưới để hoàn tất xuất báo cáo.</div>
+          </div>
+        `;
+        openModal("export-missing-specialist-modal");
+        return;
+      }
+    }
+    pendingExportAction = null;
+    pendingExportMissingList = null;
+    returnToExportMissingAfterDetail = false;
     proceedFn();
     return;
   }
@@ -1758,6 +1782,8 @@ function checkMissingSpecialistsBeforeExport(list, proceedFn) {
   }
 
   pendingExportAction = proceedFn;
+  pendingExportMissingList = list;
+  if (proceedBtn) proceedBtn.textContent = "📥 Vẫn tiếp tục xuất Excel";
   const completedCount = missing.completedMissing.length;
   const activeCount = missing.activeMissing.length;
 
@@ -2436,6 +2462,9 @@ async function handleSaveModalSpecialist() {
     } else {
       successMsg = `✅ Đã cập nhật Cột ${res.assigneeCol} (dòng ${res.rowNumber}) trên Sheet "${res.sheetTitle}": ${res.specialist}`;
     }
+    if (returnToExportMissingAfterDetail) {
+      successMsg += ' — Bấm "← Quay lại DS thiếu CV" hoặc đóng cửa sổ để tiếp tục bổ sung / xuất Excel.';
+    }
     setModalSpecialistMsg(successMsg, "success");
     showToast(successMsg, "success");
   } catch (err) {
@@ -2820,6 +2849,16 @@ function openModal(id) {
 function closeModal(id) {
   const m = document.getElementById(id);
   if (m) m.style.display = "none";
+  if (id === "detail-modal") {
+    const backBtn = document.getElementById("btn-back-to-export-missing");
+    if (backBtn) backBtn.style.display = "none";
+    if (returnToExportMissingAfterDetail) {
+      returnToExportMissingAfterDetail = false;
+      if (typeof pendingExportAction === "function" && Array.isArray(pendingExportMissingList)) {
+        checkMissingSpecialistsBeforeExport(pendingExportMissingList, pendingExportAction, { isReturn: true });
+      }
+    }
+  }
 }
 
 // ----------------------------------------------------
@@ -3804,13 +3843,21 @@ document.addEventListener("DOMContentLoaded", () => {
     exportMissingHost.addEventListener("click", (e) => {
       const btn = e.target.closest(".btn-fill-missing-spec");
       if (!btn || !btn.dataset.code) return;
+      returnToExportMissingAfterDetail = true;
+      const backBtn = document.getElementById("btn-back-to-export-missing");
+      if (backBtn) backBtn.style.display = "inline-flex";
       closeModal("export-missing-specialist-modal");
       openDetailModal(btn.dataset.code, true);
     });
   }
+  on("btn-back-to-export-missing", "click", () => {
+    closeModal("detail-modal");
+  });
   on("btn-export-proceed-anyway", "click", () => {
     const fn = pendingExportAction;
     pendingExportAction = null;
+    pendingExportMissingList = null;
+    returnToExportMissingAfterDetail = false;
     closeModal("export-missing-specialist-modal");
     if (typeof fn === "function") fn();
   });
@@ -3833,7 +3880,11 @@ document.addEventListener("DOMContentLoaded", () => {
         editor.style.display = "none";
         return;
       }
-      ["detail-modal", "export-missing-specialist-modal"].forEach(closeModal);
+      if (detailModal && detailModal.style.display !== "none") {
+        closeModal("detail-modal");
+      } else {
+        closeModal("export-missing-specialist-modal");
+      }
     }
   });
 
