@@ -2,13 +2,13 @@
  * Service Worker cho Hệ Thống Hồ Sơ Một Cửa (PWA)
  */
 
-const CACHE_NAME = "hsmc-cache-v1.1.3";
+const CACHE_NAME = "hsmc-cache-v1.6.1";
 const ASSETS_TO_CACHE = [
   "/",
   "/index.html",
-  "/core.js",
-  "/charts.js",
-  "/app.js",
+  "/core.js?v=1.6.1",
+  "/charts.js?v=1.6.1",
+  "/app.js?v=1.6.1",
   "/manifest.json",
   "/icons/icon16.png",
   "/icons/icon48.png",
@@ -43,18 +43,16 @@ self.addEventListener("activate", (event) => {
   );
 });
 
-// Chiến lược Fetch: Network First cho API, Stale-While-Revalidate cho tài nguyên tĩnh
+// Chiến lược Fetch: Network-First (luôn ưu tiên bản mới nhất từ máy chủ, fallback cache khi offline)
 self.addEventListener("fetch", (event) => {
+  if (event.request.method !== "GET") return;
   const url = new URL(event.request.url);
-
-  // Không cache API proxy
-  if (url.pathname.startsWith("/api/")) {
-    return;
-  }
+  if (url.origin !== self.location.origin) return;
+  if (url.pathname.startsWith("/api/")) return;
 
   event.respondWith(
-    caches.match(event.request).then((cachedResponse) => {
-      const fetchPromise = fetch(event.request).then((networkResponse) => {
+    fetch(event.request)
+      .then((networkResponse) => {
         if (networkResponse && networkResponse.status === 200 && networkResponse.type === "basic") {
           const responseToCache = networkResponse.clone();
           caches.open(CACHE_NAME).then((cache) => {
@@ -62,10 +60,8 @@ self.addEventListener("fetch", (event) => {
           });
         }
         return networkResponse;
-      }).catch(() => cachedResponse);
-
-      return cachedResponse || fetchPromise;
-    })
+      })
+      .catch(() => caches.match(event.request))
   );
 });
 

@@ -1,26 +1,44 @@
 /**
- * Giao diện hợp nhất: 🚨 Cảnh báo | 🔍 Tra cứu | 📊 Thống kê (bảng + biểu đồ) | ⚙️ Cài đặt | 📖 Hướng dẫn
+ * Giao diện Web PWA: 🚨 Cảnh báo | 🔍 Tra cứu | 📊 Thống kê (bảng + biểu đồ) | ⚙️ Cài đặt | 📖 Hướng dẫn
  *
- * Chạy ở 2 chế độ:
- * - TIỆN ÍCH TRÌNH DUYỆT (chrome-extension://): dữ liệu do background.js tải, lưu trong chrome.storage
- * - ỨNG DỤNG DESKTOP (.exe, http://127.0.0.1:<cổng>): gọi REST API cục bộ, kèm mã bảo vệ phiên (token)
+ * Chạy trên Web / Vercel: cấu hình lưu trong localStorage, danh sách hồ sơ lưu trong IndexedDB,
+ * tải dữ liệu Google Sheets qua proxy /api/proxy.
  *
  * Logic tính hạn dùng chung nằm trong core.js (HSMC), biểu đồ trong charts.js (HSMCCharts).
  */
 "use strict";
 
-const IS_EXTENSION = typeof chrome !== "undefined" && !!(chrome.runtime && chrome.runtime.id) && location.protocol === "chrome-extension:";
-const IS_DESKTOP = !IS_EXTENSION && (location.protocol === "http:" || location.protocol === "https:");
+// Nếu trang được mở làm popup nhận phản hồi Google OAuth 2.0 → gửi token về cửa sổ cha rồi tự đóng
+(function handleWebOAuthPopupCallback() {
+  try {
+    if (window.opener && window.opener !== window && window.location.hash &&
+        (window.location.hash.includes("access_token=") || window.location.hash.includes("error="))) {
+      const p = new URLSearchParams(window.location.hash.replace(/^#/, ""));
+      window.opener.postMessage({
+        type: "HSMC_GOOGLE_OAUTH_CALLBACK",
+        access_token: p.get("access_token") || "",
+        expires_in: p.get("expires_in") || "3600",
+        state: p.get("state") || "",
+        error: p.get("error") || ""
+      }, window.location.origin);
+      try { history.replaceState(null, "", window.location.pathname); } catch (e) {}
+      window.close();
+    }
+  } catch (e) {}
+})();
 
 let currentAlerts = [];
 let allDossiers = [];
 let sheetUrl = "";
 let lastCheckTimeIso = null;
+let lastCheckErrorMsg = null;
 let checkIntervalMin = HSMC.DEFAULTS.checkInterval;
 let isChecking = false;
 
 // Cấu hình vị trí cột & giám sát quy trình từng bước
 let columnMapping = Object.assign({}, HSMC.DEFAULT_COLUMN_MAPPING);
+let columnMappingDirty = false;
+let scannedSheetUrl = "";
 let enableStepTracking = false;
 let stepDefinitions = HSMC.DEFAULT_WORKFLOW_STEPS.map((s) => Object.assign({}, s));
 let detectedSheetHeaders = [];
@@ -28,10 +46,33 @@ let detectedSheetHeaders = [];
 // Tab 1: Cảnh báo
 let alertFilter = "all"; // "all" | "HẾT HẠN" | "SẮP HẾT HẠN"
 let alertSearch = "";
+let alertSpecialist = "";
+
+// Cấu hình danh sách Sheet cần đọc
+let selectedSheets = [HSMC.SHEET_NAME];
+let availableSheets = [HSMC.SHEET_NAME];
+let autoHolidays = [];
+let autoHolidaysSource = "";
+let cachedHolidaySet = null;
+let lastAssignmentMeta = null;
+let assignSheetNameConfig = HSMC.ASSIGNMENT_SHEET_NAME;
+let assignCodeColConfig = HSMC.DEFAULT_ASSIGNMENT_CONFIG.codeCol;
+let assignAssigneeColConfig = HSMC.DEFAULT_ASSIGNMENT_CONFIG.assigneeCol;
+
+const WEB_OAUTH_SESSION_KEY = "hsmc_web_google_oauth_session";
+let googleOAuthClientId = "";
+let googleOAuthStatus = { signedIn: false, expired: true, email: "", name: "", redirectUri: "", expiresAt: 0 };
+let webOAuthPendingState = "";
+let webOAuthPendingSource = "";
+let currentModalDossierCode = "";
+let modalSpecialistSaving = false;
+let pendingExportAction = null;
 
 // Tab 2: Tra cứu
 let lookupSearch = "";
+let lookupSheet = "";
 let lookupField = "";
+let lookupSpecialist = "";
 let lookupStatus = "";
 let lookupProgress = "";
 let lookupPage = 1;
@@ -40,37 +81,147 @@ const LOOKUP_PAGE_SIZE = 50;
 // Tab 3: Thống kê
 let analyticsDateFrom = "";
 let analyticsDateTo = "";
-let analyticsDateInitialized = false;
+let analyticsDateUserModified = false;
 let analyticsDomain = "";
+let analyticsSpecialist = "";
+let analyticsSheet = "";
 let analyticsMatrixViewMode = "count";
-let analyticsActiveSubtab = "charts"; // "charts" | "domain" | "matrix" | "procedure" | "status-detail"
+let analyticsActiveSubtab = "charts"; // "charts" | "domain" | "matrix" | "procedure" | "specialist" | "status-detail"
+let analyticsSpecialistProcFilter = "";
+let analyticsSpecialistProcSearch = "";
+let analyticsSpecialistOnlyAssigned = true;
 let analyticsStatusDetailFilter = "all";
+let analyticsStatusDetailColL = "";
 let analyticsStatusDetailSearch = "";
 let analyticsStatusDetailDomain = "";
+let analyticsStatusDetailSpecialist = "";
 let analyticsStatusDetailPage = 1;
 const STATUS_DETAIL_PAGE_SIZE = 50;
 
-// ----------------------------------------------------
-// API CỤC BỘ (BẢN DESKTOP) - luôn kèm token phiên
-// ----------------------------------------------------
-function getApiToken() {
-  const meta = document.querySelector('meta[name="hsmc-token"]');
-  const t = meta ? meta.getAttribute("content") : "";
-  return t && !t.startsWith("__") ? t : "";
+// Trạng thái sắp xếp cột cho 8 bảng dữ liệu (3 nhịp: mặc định cột -> đảo chiều -> mặc định ban đầu)
+const tableSortState = {
+  alerts: { key: null, dir: null },
+  lookup: { key: null, dir: null },
+  domain: { key: null, dir: null },
+  matrix: { key: null, dir: null },
+  procedure: { key: null, dir: null },
+  specialist: { key: null, dir: null },
+  "specialist-proc": { key: null, dir: null },
+  "status-detail": { key: null, dir: null }
+};
+
+const PROGRESS_SORT_RANK = {
+  "Hết hạn": 1,
+  "Sắp hết hạn": 2,
+  "Đang xử lý": 3,
+  "Hoàn thành trễ hạn": 4,
+  "Hoàn thành đúng hạn": 5,
+  "Hoàn thành trước hạn": 6,
+  "Hoàn thành": 7
+};
+
+function compareSortValues(a, b, dir) {
+  const aEmpty = a === null || a === undefined || a === "";
+  const bEmpty = b === null || b === undefined || b === "";
+  if (aEmpty && bEmpty) return 0;
+  if (aEmpty) return 1;
+  if (bEmpty) return -1;
+  let diff;
+  if (typeof a === "number" && typeof b === "number") {
+    diff = a - b;
+  } else {
+    diff = String(a).localeCompare(String(b), "vi", { numeric: true, sensitivity: "base" });
+  }
+  return dir === "desc" ? -diff : diff;
 }
 
-function apiFetch(path, options) {
-  const opts = Object.assign({ method: "GET", cache: "no-store" }, options || {});
-  opts.headers = Object.assign({ "X-HSMC-Token": getApiToken() }, opts.headers || {});
-  return fetch(path, opts);
+function sortByKey(list, dir, extractor) {
+  return list
+    .map((item, idx) => ({ item, val: extractor(item), idx }))
+    .sort((a, b) => compareSortValues(a.val, b.val, dir) || (a.idx - b.idx))
+    .map((x) => x.item);
+}
+
+function getDossierSortValue(item, key) {
+  if (!item) return null;
+  switch (key) {
+    case "maHoSo": return item.maHoSo || "";
+    case "alertStatus": return item.alertStatus === "HẾT HẠN" ? 0 : item.alertStatus === "SẮP HẾT HẠN" ? 1 : 2;
+    case "trangThaiHoSo": return item.trangThaiHoSo || "";
+    case "remainingDays": {
+      if (item.ngayHenTra) {
+        const dt = HSMC.parseCustomDate(item.ngayHenTra, 23, 59, 59, item.dateOrder === "MDY");
+        if (dt) return dt.getTime() - Date.now();
+      }
+      if (item.remainingMinutes !== null && item.remainingMinutes !== undefined) return Number(item.remainingMinutes) * 60000;
+      return item.remainingDays === null || item.remainingDays === undefined ? null : Number(item.remainingDays) * 86400000;
+    }
+    case "tenLinhVuc": return item.tenLinhVuc || "";
+    case "chuyenVien": {
+      const assigned = HSMC.getAssignedSpecialistName(item);
+      if (assigned) return assigned;
+      const locked = HSMC.getSpecialistEditLockReason(item);
+      return locked || "";
+    }
+    case "tenThuTuc": return item.tenThuTuc || "";
+    case "citizen": return item.nguoiNop || item.chuHoSo || "";
+    case "currentStep": return item.currentStep || "";
+    case "formulaStatus": return PROGRESS_SORT_RANK[item.formulaStatus] || 99;
+    case "ngayTiepNhan": {
+      const dt = item.ngayTiepNhan ? HSMC.parseCustomDate(item.ngayTiepNhan, 0, 0, 0, item.dateOrder === "MDY") : null;
+      return dt ? dt.getTime() : null;
+    }
+    case "ngayHenTra": {
+      const dt = item.ngayHenTra ? HSMC.parseCustomDate(item.ngayHenTra, 23, 59, 59, item.dateOrder === "MDY") : null;
+      return dt ? dt.getTime() : null;
+    }
+    default: return item[key] ?? "";
+  }
+}
+
+function updateSortHeadersUI(tableId) {
+  const st = tableSortState[tableId];
+  if (!st) return;
+  document.querySelectorAll(`th.sortable[data-sort-table="${tableId}"]`).forEach((th) => {
+    const active = st.key === th.dataset.sortKey && st.dir;
+    th.classList.toggle("sort-asc", active && st.dir === "asc");
+    th.classList.toggle("sort-desc", active && st.dir === "desc");
+    th.setAttribute("aria-sort", active ? (st.dir === "asc" ? "ascending" : "descending") : "none");
+    const icon = th.querySelector(".sort-icon");
+    if (icon) icon.textContent = !active ? "⇅" : st.dir === "asc" ? "▲" : "▼";
+  });
+}
+
+function toggleTableSort(tableId, key, defaultDir) {
+  const st = tableSortState[tableId];
+  if (!st) return;
+  const first = defaultDir === "desc" ? "desc" : "asc";
+  const second = first === "desc" ? "asc" : "desc";
+  if (st.key !== key) {
+    st.key = key;
+    st.dir = first;
+  } else if (st.dir === first) {
+    st.dir = second;
+  } else {
+    st.key = null;
+    st.dir = null;
+  }
+  updateSortHeadersUI(tableId);
+  if (tableId === "alerts") renderAlertsTable();
+  else if (tableId === "lookup") { lookupPage = 1; renderLookupTable(); }
+  else if (tableId === "domain") renderDomainSummaryTable(getFilteredAnalyticsDossiers());
+  else if (tableId === "matrix") renderMatrixTable(getFilteredAnalyticsDossiers());
+  else if (tableId === "procedure") renderProcedureDetailTable(getFilteredAnalyticsDossiers());
+  else if (tableId === "specialist") renderSpecialistSummaryTable(getFilteredAnalyticsDossiers());
+  else if (tableId === "specialist-proc") renderSpecialistProcTable(getFilteredAnalyticsDossiers());
+  else if (tableId === "status-detail") { analyticsStatusDetailPage = 1; renderStatusDetailTable(); }
 }
 
 // ----------------------------------------------------
-// BỘ LƯU TRỮ ĐA NỀN TẢNG (Web PWA: LocalStorage cho Config + IndexedDB cho Dữ liệu lớn)
+// BỘ LƯU TRỮ WEB PWA (localStorage cho Config + IndexedDB cho dữ liệu hồ sơ lớn)
 // ----------------------------------------------------
 const WEB_STORAGE_KEY = "hsmc_web_config_v1.1";
 
-// Cache hồ sơ lớn (>5MB) bằng IndexedDB để không bao giờ bị tràn giới hạn 5MB của localStorage
 const DossierCache = {
   _dbPromise: null,
   _getDB() {
@@ -101,7 +252,7 @@ const DossierCache = {
         try {
           const tx = db.transaction("cache", "readonly");
           const req = tx.objectStore("cache").get(key);
-          req.onsuccess = () => resolve(req.result || null);
+          req.onsuccess = () => resolve(req.result !== undefined ? req.result : null);
           req.onerror = () => resolve(null);
         } catch (e) {
           resolve(null);
@@ -132,11 +283,14 @@ const DossierCache = {
 };
 
 const Storage = {
+  _memDossiers: null,
+  _memAlerts: null,
+
   _readAll() {
     try {
       let raw = localStorage.getItem(WEB_STORAGE_KEY);
 
-      // Tự động dọn dẹp các key phiên bản cũ nếu đã bị đầy quota
+      // Dọn dẹp key phiên bản cũ nếu còn tồn tại
       try {
         const legacyKeys = ["hsmc_web_storage_v1", "hsmc_web_storage_v1.1"];
         legacyKeys.forEach((lk) => {
@@ -145,6 +299,7 @@ const Storage = {
             try {
               const parsed = JSON.parse(oldVal);
               delete parsed.allDossiers;
+              delete parsed.currentAlerts;
               if (!raw) {
                 localStorage.setItem(WEB_STORAGE_KEY, JSON.stringify(parsed));
                 raw = localStorage.getItem(WEB_STORAGE_KEY);
@@ -158,26 +313,32 @@ const Storage = {
       if (!raw) {
         let savedUrl = "";
         try { savedUrl = localStorage.getItem("hoSoMotCua_savedSheetUrl") || ""; } catch (_) {}
-        if (!savedUrl && typeof HSMC !== "undefined") savedUrl = HSMC.DEFAULT_SHEET_URL || "";
+        if (!savedUrl) savedUrl = HSMC.DEFAULT_SHEET_URL || "";
 
         const init = {
           sheetUrl: savedUrl,
           lastSheetUrl: savedUrl,
-          calcMethod: typeof HSMC !== "undefined" ? HSMC.DEFAULTS.calcMethod : "weekdays_only",
-          thresholdUnder7: typeof HSMC !== "undefined" ? HSMC.DEFAULTS.thresholdUnder7 : 50,
-          thresholdOver7: typeof HSMC !== "undefined" ? HSMC.DEFAULTS.thresholdOver7 : 20,
-          checkInterval: typeof HSMC !== "undefined" ? HSMC.DEFAULTS.checkInterval : 30,
-          extraHolidays: typeof HSMC !== "undefined" ? HSMC.DEFAULT_EXTRA_HOLIDAYS : "",
-          columnMapping: typeof HSMC !== "undefined" ? Object.assign({}, HSMC.DEFAULT_COLUMN_MAPPING) : {},
+          calcMethod: HSMC.DEFAULTS.calcMethod,
+          warnPercentMid: HSMC.DEFAULTS.warnPercentMid,
+          warnPercentLong: HSMC.DEFAULTS.warnPercentLong,
+          ruleVersion: HSMC.CALC_VERSION,
+          checkInterval: HSMC.DEFAULTS.checkInterval,
+          extraHolidays: HSMC.DEFAULT_EXTRA_HOLIDAYS,
+          columnMapping: null,
           enableStepTracking: false,
-          stepDefinitions: typeof HSMC !== "undefined" ? HSMC.DEFAULT_WORKFLOW_STEPS.map((s) => Object.assign({}, s)) : []
+          stepDefinitions: HSMC.DEFAULT_WORKFLOW_STEPS.map((s) => Object.assign({}, s)),
+          assignmentSheetName: HSMC.ASSIGNMENT_SHEET_NAME,
+          assignmentCodeCol: HSMC.DEFAULT_ASSIGNMENT_CONFIG.codeCol,
+          assignmentAssigneeCol: HSMC.DEFAULT_ASSIGNMENT_CONFIG.assigneeCol
         };
         try { localStorage.setItem(WEB_STORAGE_KEY, JSON.stringify(init)); } catch (_) {}
         return init;
       }
+
       const data = JSON.parse(raw);
-      if (data && data.allDossiers) {
+      if (data && (data.allDossiers || data.currentAlerts)) {
         delete data.allDossiers;
+        delete data.currentAlerts;
         try { localStorage.setItem(WEB_STORAGE_KEY, JSON.stringify(data)); } catch (_) {}
       }
       return data || {};
@@ -207,10 +368,16 @@ const Storage = {
           if (k in data) result[k] = data[k];
         });
         if (needsDossiers) {
-          result.allDossiers = (allDossiers && allDossiers.length) ? allDossiers : ((await DossierCache.get("allDossiers")) || []);
+          if (this._memDossiers === null) {
+            this._memDossiers = (await DossierCache.get("allDossiers")) || [];
+          }
+          result.allDossiers = this._memDossiers;
         }
         if (needsAlerts) {
-          result.currentAlerts = (currentAlerts && currentAlerts.length) ? currentAlerts : ((await DossierCache.get("currentAlerts")) || []);
+          if (this._memAlerts === null) {
+            this._memAlerts = (await DossierCache.get("currentAlerts")) || [];
+          }
+          result.currentAlerts = this._memAlerts;
         }
         callback(result);
       })();
@@ -224,20 +391,22 @@ const Storage = {
     callback(result);
   },
 
-  set(items, callback) {
+  async set(items, callback) {
     try {
       const existing = this._readAll();
       const clone = Object.assign({}, items || {});
+      const idbWrites = [];
 
-      // Lưu trữ allDossiers & currentAlerts vào IndexedDB & RAM, tuyệt đối KHÔNG lưu allDossiers vào localStorage
+      // Lưu allDossiers & currentAlerts vào IndexedDB & RAM, tuyệt đối không lưu vào localStorage
       if ("allDossiers" in clone) {
-        if (Array.isArray(clone.allDossiers)) allDossiers = clone.allDossiers;
-        DossierCache.set("allDossiers", clone.allDossiers).catch(() => {});
+        this._memDossiers = Array.isArray(clone.allDossiers) ? clone.allDossiers : [];
+        idbWrites.push(DossierCache.set("allDossiers", this._memDossiers));
         delete clone.allDossiers;
       }
       if ("currentAlerts" in clone) {
-        if (Array.isArray(clone.currentAlerts)) currentAlerts = clone.currentAlerts;
-        DossierCache.set("currentAlerts", clone.currentAlerts).catch(() => {});
+        this._memAlerts = Array.isArray(clone.currentAlerts) ? clone.currentAlerts : [];
+        idbWrites.push(DossierCache.set("currentAlerts", this._memAlerts));
+        delete clone.currentAlerts;
       }
 
       if (clone.sheetUrl) {
@@ -246,7 +415,12 @@ const Storage = {
 
       const merged = Object.assign({}, existing || {}, clone);
       delete merged.allDossiers;
+      delete merged.currentAlerts;
       localStorage.setItem(WEB_STORAGE_KEY, JSON.stringify(merged));
+
+      if (idbWrites.length > 0) {
+        await Promise.all(idbWrites).catch(() => {});
+      }
     } catch (e) {
       console.error("[WebStorage] Write error:", e);
     }
@@ -292,8 +466,9 @@ function showToast(message, type) {
 /** Ngày dùng cho thống kê: Cột F → mã hồ sơ (YYMMDD) → ngày hẹn trả */
 function parseItemDate(item) {
   if (!item) return null;
+  const preferMDY = item.dateOrder === "MDY";
   if (item.ngayTiepNhan) {
-    const d = HSMC.parseCustomDate(item.ngayTiepNhan);
+    const d = HSMC.parseCustomDate(item.ngayTiepNhan, 0, 0, 0, preferMDY);
     if (d) return d;
   }
   if (item.maHoSo) {
@@ -304,7 +479,7 @@ function parseItemDate(item) {
     }
   }
   if (item.ngayHenTra) {
-    const d = HSMC.parseCustomDate(item.ngayHenTra);
+    const d = HSMC.parseCustomDate(item.ngayHenTra, 23, 59, 59, preferMDY);
     if (d) return d;
   }
   return null;
@@ -398,10 +573,13 @@ const STATUS_KEY_LABELS = {
 async function webFetchText(url) {
   const proxyUrl = "/api/proxy?url=" + encodeURIComponent(url);
   const res = await fetch(proxyUrl, { cache: "no-store" });
-  if (!res.ok) {
-    const errText = await res.text().catch(() => "");
-    throw new Error(errText || ("Máy chủ phản hồi HTTP " + res.status));
+  if (res.status === 502 || res.status === 504) throw new Error("network");
+  if (res.status === 401 || res.status === 403) {
+    const err = new Error(await res.text().catch(() => ""));
+    err.code = "PERMISSION_DENIED";
+    throw err;
   }
+  if (!res.ok) return null;
   return res.text();
 }
 
@@ -415,19 +593,11 @@ async function checkAndTriggerAlertCore(opts) {
   isChecking = true;
   setRefreshBusy(true);
   try {
-    if (IS_EXTENSION) {
-      return await new Promise((resolve) => {
-        chrome.runtime.sendMessage({ action: "CHECK_NOW", forceOpen: false }, (res) => {
-          if (chrome.runtime.lastError) resolve({ success: false, error: chrome.runtime.lastError.message });
-          else resolve(res || { success: false, error: "Không nhận được phản hồi từ tiện ích." });
-        });
-      });
-    }
-
     const config = await storageGet([
-      "sheetUrl", "lastSheetUrl", "thresholdUnder7", "thresholdOver7",
-      "calcMethod", "selectedFields", "selectedStatuses", "extraHolidays",
-      "columnMapping", "enableStepTracking", "stepDefinitions"
+      "sheetUrl", "lastSheetUrl", "warnPercentMid", "warnPercentLong", "ruleVersion",
+      "calcMethod", "selectedFields", "selectedStatuses", "extraHolidays", "autoHolidays",
+      "columnMapping", "enableStepTracking", "stepDefinitions", "selectedSheets",
+      "assignmentSheetName", "assignmentCodeCol", "assignmentAssigneeCol"
     ]);
     let target = config.sheetUrl || config.lastSheetUrl || "";
     if (!target) {
@@ -439,18 +609,28 @@ async function checkAndTriggerAlertCore(opts) {
     }
 
     try {
-      const { allDossiers: list, alertRecords } = await HSMC.runCheck(target, config, webFetchText, new Date());
-      currentAlerts = alertRecords || [];
-      allDossiers = list || [];
-      await storageSet({
+      const rule = HSMC.resolveRuleConfig(config);
+      const { allDossiers: list, alertRecords, headers, detectedMapping, assignmentMeta } = await HSMC.runCheck(target, config, webFetchText, new Date());
+      const savePayload = {
         currentAlerts: alertRecords,
         allDossiers: list,
         lastCheckTime: new Date().toISOString(),
         lastSheetUrl: target,
         sheetUrl: target,
         sheetUrlMissing: false,
-        lastCheckError: null
-      });
+        lastCheckError: null,
+        assignmentMeta: assignmentMeta || null
+      };
+      if (Number(config.ruleVersion) < HSMC.CALC_VERSION || !config.ruleVersion) {
+        savePayload.calcMethod = rule.calcMethod;
+        savePayload.warnPercentMid = rule.warnPercentMid;
+        savePayload.warnPercentLong = rule.warnPercentLong;
+        savePayload.ruleVersion = HSMC.CALC_VERSION;
+      }
+      if (Array.isArray(headers) && headers.length > 0) savePayload.sheetHeaders = headers;
+      if (!config.columnMapping && detectedMapping) savePayload.columnMapping = detectedMapping;
+      await storageSet(savePayload);
+
       if (opts.notify && alertRecords.length > 0) {
         const overdue = alertRecords.filter((a) => a.alertStatus === "HẾT HẠN").length;
         const msg = `Có ${overdue} hồ sơ hết hạn và ${alertRecords.length - overdue} hồ sơ sắp hết hạn cần xử lý.`;
@@ -465,15 +645,6 @@ async function checkAndTriggerAlertCore(opts) {
     isChecking = false;
     setRefreshBusy(false);
   }
-}
-
-function sendDesktopNotification(message) {
-  if (!IS_DESKTOP) return;
-  apiFetch("/api/notify", {
-    method: "POST",
-    headers: { "Content-Type": "text/plain; charset=utf-8" },
-    body: String(message).slice(0, 240)
-  }).catch(() => {});
 }
 
 function setRefreshBusy(busy) {
@@ -491,17 +662,27 @@ async function refreshNow(opts) {
 
 /** Tự động làm mới khi dữ liệu cũ hơn chu kỳ đã cài đặt hoặc phiên bản tính toán thay đổi */
 function isDataStale() {
+  if (!sheetUrl) return false;
+  if (allDossiers && allDossiers.length > 0 && (allDossiers[0].calcVersion !== HSMC.CALC_VERSION || !("chuyenVien" in allDossiers[0]))) return true;
   if (!lastCheckTimeIso) return true;
-  if (!allDossiers || allDossiers.length === 0 || allDossiers[0].calcVersion !== HSMC.CALC_VERSION) return true;
   const t = new Date(lastCheckTimeIso).getTime();
   if (isNaN(t)) return true;
+  if ((!allDossiers || allDossiers.length === 0) && !lastCheckErrorMsg) return true;
   const interval = Math.max(1, Number(checkIntervalMin) || HSMC.DEFAULTS.checkInterval);
   return Date.now() - t >= interval * 60000;
 }
 
 function startAutoRefresh() {
   setInterval(() => {
-    if (!isChecking && isDataStale() && Number(checkIntervalMin) > 0) refreshNow({ notify: true });
+    if (!isChecking && isDataStale() && Number(checkIntervalMin) > 0) {
+      refreshNow({ notify: true });
+      return;
+    }
+    // Cập nhật hiển thị đếm ngược giờ/phút theo thời gian thực khi đang mở tab Cảnh báo
+    const alertsView = document.getElementById("view-alerts");
+    if (alertsView && alertsView.style.display !== "none" && currentAlerts.length > 0) {
+      renderAlertsTable();
+    }
   }, 60000);
 }
 
@@ -539,10 +720,47 @@ function switchTab(targetTab) {
 // ----------------------------------------------------
 // TAB 1: CẢNH BÁO
 // ----------------------------------------------------
+function getSpecialistLabel(item) {
+  return HSMC.getSpecialistDisplayLabel(item);
+}
+
+function renderSpecialistBadgeHtml(item, isStrong) {
+  const locked = HSMC.getSpecialistEditLockReason(item);
+  if (locked) {
+    return `<span class="tag tag-neutral">⚪ ${escapeHtml(locked)}</span>`;
+  }
+  const assigned = HSMC.getAssignedSpecialistName(item);
+  if (assigned) {
+    return `<span class="tag tag-primary" style="font-weight: ${isStrong ? 700 : 600};">👤 ${escapeHtml(assigned)}</span>`;
+  }
+  return `<span class="muted">${escapeHtml(HSMC.UNASSIGNED_LABEL)}</span>`;
+}
+
+function collectSpecialists(list) {
+  const realSet = new Set();
+  const fallbackSet = new Set();
+  (list || []).forEach((d) => {
+    const locked = HSMC.getSpecialistEditLockReason(d);
+    if (locked) {
+      fallbackSet.add(locked);
+      return;
+    }
+    const s = HSMC.getAssignedSpecialistName(d);
+    if (s) realSet.add(s);
+    else fallbackSet.add(HSMC.UNASSIGNED_LABEL);
+  });
+  const sorted = Array.from(realSet).sort((a, b) => a.localeCompare(b, "vi"));
+  HSMC.NON_SPECIALIST_LABELS.forEach((lbl) => {
+    if (fallbackSet.has(lbl)) sorted.push(lbl);
+  });
+  return sorted;
+}
+
 function textMatch(item, q, withPhone) {
   if (!q) return true;
   return (
     (item.maHoSo || "").toLowerCase().includes(q) ||
+    (item.chuyenVien || "").toLowerCase().includes(q) ||
     (item.tenThuTuc || "").toLowerCase().includes(q) ||
     (item.tenLinhVuc || "").toLowerCase().includes(q) ||
     (item.nguoiNop || "").toLowerCase().includes(q) ||
@@ -551,21 +769,19 @@ function textMatch(item, q, withPhone) {
   );
 }
 
-function remainingText(item) {
-  if (item.remainingDays === null || item.remainingDays === undefined) return `<span class="muted">Chưa có hạn</span>`;
-  const total = item.totalDays;
-  const isWorking = item.calcMethod !== "Ngày tự nhiên";
-  const unitStr = isWorking ? "ngày làm việc" : "ngày";
-  const procSub = total !== null && total !== undefined
-    ? ` <span class="cell-sub" style="color: #64748b; font-size: 11.5px; white-space: nowrap;">(Quy trình: ${total} ${unitStr})</span>`
-    : "";
+function fmtPctVN(pctVal) {
+  if (pctVal === null || pctVal === undefined || pctVal === "") return "";
+  return String(pctVal).replace(".", ",") + "%";
+}
 
-  if (item.alertStatus === "HẾT HẠN" || item.formulaStatus === "Hết hạn") {
-    const d = Math.abs(item.remainingDays || 0);
-    const overdueLabel = d > 0 ? `Quá hạn ${d} ngày` : "Hết hạn hôm nay";
-    return `<span class="text-danger font-semibold">${overdueLabel}</span>${procSub}`;
-  }
-  return `<span class="text-warning font-semibold">Còn <b>${item.remainingDays}</b> ngày</span>${procSub}`;
+function remainingText(item) {
+  const info = HSMC.formatDeadlineDisplay(item, new Date(), cachedHolidaySet);
+  if (info.tone === "muted") return `<span class="muted">${escapeHtml(info.text)}</span>`;
+  const cls = info.tone === "danger" ? "text-danger" : info.tone === "warning" ? "text-warning" : "";
+  const subHtml = info.sub
+    ? ` <span class="cell-sub" style="color: #64748b; font-size: 11.5px; white-space: nowrap;">${escapeHtml(info.sub)}</span>`
+    : "";
+  return `<span class="${cls} font-semibold">${escapeHtml(info.text)}</span>${subHtml}`;
 }
 
 function renderAlertsTable() {
@@ -574,10 +790,14 @@ function renderAlertsTable() {
   tbody.innerHTML = "";
   const q = alertSearch.toLowerCase().trim();
 
-  const filtered = currentAlerts.filter((item) => {
+  let filtered = currentAlerts.filter((item) => {
     if (alertFilter !== "all" && item.alertStatus !== alertFilter) return false;
+    if (alertSpecialist && getSpecialistLabel(item) !== alertSpecialist) return false;
     return textMatch(item, q, false);
   });
+  if (tableSortState.alerts.key && tableSortState.alerts.dir) {
+    filtered = sortByKey(filtered, tableSortState.alerts.dir, (item) => getDossierSortValue(item, tableSortState.alerts.key));
+  }
 
   emptyState.style.display = filtered.length === 0 ? "block" : "none";
   if (filtered.length === 0) {
@@ -587,14 +807,24 @@ function renderAlertsTable() {
     return;
   }
 
+  const nowRender = new Date();
   const html = filtered.map((item) => {
-    const isOverdue = item.alertStatus === "HẾT HẠN";
+    const dl = HSMC.formatDeadlineDisplay(item, nowRender, cachedHolidaySet);
+    const isOverdue = item.alertStatus === "HẾT HẠN" || dl.isOverdue;
+    const remainCls = dl.tone === "danger" ? "text-danger" : dl.tone === "warning" ? "text-warning" : "";
+    const remainSub = dl.sub
+      ? ` <span class="cell-sub" style="color: #64748b; font-size: 11.5px; white-space: nowrap;">${escapeHtml(dl.sub)}</span>`
+      : "";
+    const remainHtml = dl.tone === "muted"
+      ? `<span class="muted">${escapeHtml(dl.text)}</span>`
+      : `<span class="${remainCls} font-semibold">${escapeHtml(dl.text)}</span>${remainSub}`;
     return `<tr>
-      <td><button type="button" class="code" data-code="${escapeHtml(item.maHoSo)}">${escapeHtml(item.maHoSo)}</button> <a href="${HSMC.buildDossierSearchUrl(item.maHoSo)}" target="_blank" rel="noopener noreferrer" class="link-portal" title="Mở trực tiếp trên Một Cửa điện tử" style="text-decoration:none;font-size:12px;opacity:0.8;margin-left:3px;">🌐</a></td>
+      <td><button type="button" class="code" data-code="${escapeHtml(item.maHoSo)}">${escapeHtml(item.maHoSo)}</button> <a href="${escapeHtml(HSMC.buildDossierSearchUrl(item.maHoSo))}" target="_blank" rel="noopener noreferrer" class="link-portal" title="Mở trực tiếp trên Một Cửa điện tử">🌐</a>${item.sheetName ? `<div class="cell-sub" style="margin-top: 2px;"><span class="code-pill" style="font-size: 10px; background: #f1f5f9; color: #475569;" title="Trang tính nguồn">📑 ${escapeHtml(item.sheetName)}</span></div>` : ""}</td>
       <td>${isOverdue ? `<span class="tag tag-danger">🔴 HẾT HẠN</span>` : `<span class="tag tag-warning">🟡 SẮP HẾT HẠN</span>`}</td>
       <td>${getStatusBadge(item.trangThaiHoSo)}</td>
-      <td>${remainingText(item)}</td>
+      <td>${remainHtml}</td>
       <td>${escapeHtml(item.tenLinhVuc || "---")}</td>
+      <td>${renderSpecialistBadgeHtml(item, false)}</td>
       <td class="cell-proc" title="${escapeHtml(item.tenThuTuc)}">${escapeHtml(item.tenThuTuc || "---")}</td>
       <td class="cell-date">${escapeHtml(item.ngayHenTra || "---")}</td>
       <td><button type="button" class="btn btn-secondary btn-xs btn-view-detail" data-code="${escapeHtml(item.maHoSo)}">🔍 Xem</button></td>
@@ -626,13 +856,36 @@ function uniqueSorted(list, key) {
   return Array.from(new Set(list.map((d) => d[key]).filter(Boolean))).sort((a, b) => a.localeCompare(b, "vi"));
 }
 
+function collectDossierSheets(list) {
+  const set = new Set();
+  (list || []).forEach((d) => {
+    if (d.sheetName) set.add(d.sheetName);
+    if (Array.isArray(d.allSourceSheets)) d.allSourceSheets.forEach((s) => s && set.add(s));
+  });
+  if (set.size === 0) set.add(HSMC.SHEET_NAME);
+  return Array.from(set).sort((a, b) => a.localeCompare(b, "vi"));
+}
+
 function populateLookupDropdowns() {
+  const sheets = collectDossierSheets(allDossiers);
   const fields = uniqueSorted(allDossiers, "tenLinhVuc");
   const statuses = uniqueSorted(allDossiers, "trangThaiHoSo");
+  const specialists = collectSpecialists(allDossiers);
+  const alertSpecs = collectSpecialists(currentAlerts);
+
+  fillSelect(document.getElementById("lookup-filter-sheet"), sheets, "-- Tất cả Trang tính (Sheet) --", lookupSheet);
   fillSelect(document.getElementById("lookup-filter-field"), fields, "-- Tất cả Lĩnh vực --", lookupField);
+  const lookupSpecEl = document.getElementById("lookup-filter-specialist");
+  if (lookupSpecEl) fillSelect(lookupSpecEl, specialists, "-- Tất cả Chuyên viên --", lookupSpecialist);
   fillSelect(document.getElementById("lookup-filter-status"), statuses, "-- Tất cả Trạng thái (Cột L) --", lookupStatus);
+  const alertSpecEl = document.getElementById("alert-filter-specialist");
+  if (alertSpecEl) fillSelect(alertSpecEl, alertSpecs, "-- Tất cả Chuyên viên --", alertSpecialist);
+
+  if (!sheets.includes(lookupSheet)) lookupSheet = "";
   if (!fields.includes(lookupField)) lookupField = "";
+  if (!specialists.includes(lookupSpecialist)) lookupSpecialist = "";
   if (!statuses.includes(lookupStatus)) lookupStatus = "";
+  if (!alertSpecs.includes(alertSpecialist)) alertSpecialist = "";
 }
 
 function renderLookupTable() {
@@ -641,12 +894,17 @@ function renderLookupTable() {
   const countText = document.getElementById("lookup-count-text");
   const q = lookupSearch.toLowerCase().trim();
 
-  const filtered = allDossiers.filter((item) => {
+  let filtered = allDossiers.filter((item) => {
+    if (lookupSheet && item.sheetName !== lookupSheet && (!item.allSourceSheets || !item.allSourceSheets.includes(lookupSheet))) return false;
     if (lookupField && item.tenLinhVuc !== lookupField) return false;
+    if (lookupSpecialist && getSpecialistLabel(item) !== lookupSpecialist) return false;
     if (lookupStatus && item.trangThaiHoSo !== lookupStatus) return false;
     if (lookupProgress && !matchesStatusProgress(item, lookupProgress)) return false;
     return textMatch(item, q, true);
   });
+  if (tableSortState.lookup.key && tableSortState.lookup.dir) {
+    filtered = sortByKey(filtered, tableSortState.lookup.dir, (item) => getDossierSortValue(item, tableSortState.lookup.key));
+  }
 
   countText.textContent = `Tìm thấy ${fmtNum(filtered.length)} hồ sơ khớp điều kiện (tổng số trong hệ thống: ${fmtNum(allDossiers.length)})`;
 
@@ -677,10 +935,11 @@ function renderLookupTable() {
       : "";
     return `<tr>
       <td class="cell-stt">${startIdx + i + 1}</td>
-      <td><button type="button" class="code" data-code="${escapeHtml(item.maHoSo)}">${escapeHtml(item.maHoSo)}</button> <a href="${HSMC.buildDossierSearchUrl(item.maHoSo)}" target="_blank" rel="noopener noreferrer" class="link-portal" title="Mở trực tiếp trên Một Cửa điện tử" style="text-decoration:none;font-size:12px;opacity:0.8;margin-left:3px;">🌐</a></td>
+      <td><button type="button" class="code" data-code="${escapeHtml(item.maHoSo)}">${escapeHtml(item.maHoSo)}</button> <a href="${escapeHtml(HSMC.buildDossierSearchUrl(item.maHoSo))}" target="_blank" rel="noopener noreferrer" class="link-portal" title="Mở trực tiếp trên Một Cửa điện tử">🌐</a></td>
       <td><b>${escapeHtml(citizen)}</b>${phone}</td>
       <td class="cell-proc" title="${escapeHtml(item.tenThuTuc)}">${escapeHtml(item.tenThuTuc || "---")}</td>
       <td>${escapeHtml(item.tenLinhVuc || "---")}</td>
+      <td>${renderSpecialistBadgeHtml(item, false)}</td>
       <td class="cell-date">${escapeHtml(item.ngayHenTra || "---")}</td>
       <td>${getStatusBadge(item.trangThaiHoSo)}</td>
       ${stepTd}
@@ -704,42 +963,74 @@ function formatYMDtoVN(ymd) {
 
 function populateAnalyticsDropdowns() {
   const fields = uniqueSorted(allDossiers, "tenLinhVuc");
+  if (allDossiers.some((d) => !d.tenLinhVuc) && !fields.includes("Chưa xác định")) {
+    fields.push("Chưa xác định");
+  }
   fillSelect(document.getElementById("analytics-domain-select"), fields, "-- Tất cả Lĩnh vực --", analyticsDomain);
   if (!fields.includes(analyticsDomain)) analyticsDomain = "";
   fillSelect(document.getElementById("status-detail-filter-domain"), fields, "-- Tất cả Lĩnh vực --", analyticsStatusDetailDomain);
   if (!fields.includes(analyticsStatusDetailDomain)) analyticsStatusDetailDomain = "";
+
+  const sheets = collectDossierSheets(allDossiers);
+  fillSelect(document.getElementById("analytics-sheet-select"), sheets, "-- Tất cả Sheet --", analyticsSheet);
+  if (!sheets.includes(analyticsSheet)) analyticsSheet = "";
+
+  const specialists = collectSpecialists(allDossiers);
+  const specSel = document.getElementById("analytics-specialist-select");
+  if (specSel) fillSelect(specSel, specialists, "-- Tất cả Chuyên viên --", analyticsSpecialist);
+  if (!specialists.includes(analyticsSpecialist)) analyticsSpecialist = "";
+
+  const detailSpecSel = document.getElementById("status-detail-filter-specialist");
+  if (detailSpecSel) fillSelect(detailSpecSel, specialists, "-- Tất cả Chuyên viên --", analyticsStatusDetailSpecialist);
+  if (!specialists.includes(analyticsStatusDetailSpecialist)) analyticsStatusDetailSpecialist = "";
+
+  const procSpecSel = document.getElementById("specialist-proc-filter");
+  if (procSpecSel) fillSelect(procSpecSel, specialists, "-- Tất cả Chuyên viên --", analyticsSpecialistProcFilter);
+  if (!specialists.includes(analyticsSpecialistProcFilter)) analyticsSpecialistProcFilter = "";
 }
 
 function initAnalyticsDateRange() {
   const fromEl = document.getElementById("analytics-date-from");
   const toEl = document.getElementById("analytics-date-to");
-  if (!analyticsDateInitialized && allDossiers.length > 0) {
-    let min = null, max = null;
-    allDossiers.forEach((item) => {
-      const d = parseItemDate(item);
-      if (d) {
-        if (!min || d < min) min = d;
-        if (!max || d > max) max = d;
+  if (!analyticsDateUserModified) {
+    if (allDossiers.length > 0) {
+      let min = null, max = null;
+      allDossiers.forEach((item) => {
+        const d = parseItemDate(item);
+        if (d) {
+          if (!min || d < min) min = d;
+          if (!max || d > max) max = d;
+        }
+      });
+      if (min && max) {
+        analyticsDateFrom = formatDateToYMD(min);
+        analyticsDateTo = formatDateToYMD(max);
+      } else {
+        analyticsDateFrom = "";
+        analyticsDateTo = "";
       }
-    });
-    if (min && max) {
-      analyticsDateFrom = formatDateToYMD(min);
-      analyticsDateTo = formatDateToYMD(max);
+    } else {
+      analyticsDateFrom = "";
+      analyticsDateTo = "";
     }
-    analyticsDateInitialized = true;
   }
-  fromEl.value = analyticsDateFrom;
-  toEl.value = analyticsDateTo;
+  if (fromEl) fromEl.value = analyticsDateFrom;
+  if (toEl) toEl.value = analyticsDateTo;
 }
 
 function getFilteredAnalyticsDossiers() {
   const dFrom = analyticsDateFrom ? new Date(analyticsDateFrom + "T00:00:00") : null;
-  const dTo = analyticsDateTo ? new Date(analyticsDateTo + "T23:59:59") : null;
+  const dTo = analyticsDateTo ? new Date(analyticsDateTo + "T23:59:59.999") : null;
+  const strictDateFilter = analyticsDateUserModified && (dFrom || dTo);
   return allDossiers.filter((item) => {
-    if (analyticsDomain && item.tenLinhVuc !== analyticsDomain) return false;
+    if (analyticsSheet && item.sheetName !== analyticsSheet && (!item.allSourceSheets || !item.allSourceSheets.includes(analyticsSheet))) return false;
+    if (analyticsDomain && (item.tenLinhVuc || "Chưa xác định") !== analyticsDomain) return false;
+    if (analyticsSpecialist && getSpecialistLabel(item) !== analyticsSpecialist) return false;
     if (dFrom || dTo) {
       const d = parseItemDate(item);
-      if (d) {
+      if (!d) {
+        if (strictDateFilter) return false;
+      } else {
         if (dFrom && d < dFrom) return false;
         if (dTo && d > dTo) return false;
       }
@@ -754,20 +1045,23 @@ function renderAnalytics() {
   const filtered = getFilteredAnalyticsDossiers();
 
   renderAnalyticsKPIs(filtered);
-  updateStatusPillCounts(filtered);
+  const detailBase = getStatusDetailFieldFilteredDossiers(filtered);
+  const forPills = analyticsStatusDetailColL
+    ? detailBase.filter((i) => ((i.trangThaiHoSo || "").trim() || "(Trống)") === analyticsStatusDetailColL)
+    : detailBase;
+  updateStatusPillCounts(forPills);
   switchAnalyticsSubtab(analyticsActiveSubtab, filtered);
 }
 
 function renderAnalyticsKPIs(filtered) {
   const total = filtered.length;
-  let finished = 0, onTime = 0, late = 0, processing = 0, near = 0, overdue = 0;
+  let onTime = 0, late = 0, processing = 0, near = 0, overdue = 0;
   filtered.forEach((item) => {
     const s = item.formulaStatus || "";
     if (s === "Hết hạn") overdue++;
     else if (s === "Sắp hết hạn") near++;
     else if (s === "Đang xử lý") processing++;
     else if (s.startsWith("Hoàn thành")) {
-      finished++;
       if (s === "Hoàn thành trước hạn" || s === "Hoàn thành đúng hạn") onTime++;
       else if (s === "Hoàn thành trễ hạn") late++;
     }
@@ -784,14 +1078,16 @@ function renderAnalyticsKPIs(filtered) {
   document.getElementById("kpi-late-sub").textContent = `${fmtNum(late)} hồ sơ đã giải quyết trễ hạn`;
 
   const domainLabel = analyticsDomain ? analyticsDomain : "Tất cả lĩnh vực";
+  const specLabel = analyticsSpecialist ? ` · CV: ${analyticsSpecialist}` : "";
+  const sheetLabel = analyticsSheet ? ` · Sheet: ${analyticsSheet}` : "";
   const dateLabel = analyticsDateFrom || analyticsDateTo
     ? `${analyticsDateFrom ? formatYMDtoVN(analyticsDateFrom) : "…"} – ${analyticsDateTo ? formatYMDtoVN(analyticsDateTo) : "…"}`
     : "toàn thời gian";
-  document.getElementById("kpi-total-sub").textContent = `${domainLabel} · ${dateLabel}`;
+  document.getElementById("kpi-total-sub").textContent = `${domainLabel}${specLabel}${sheetLabel} · ${dateLabel}`;
 }
 
-function drillAttrs(status, proc, domain) {
-  return `data-drill-status="${escapeHtml(status || "all")}" data-drill-proc="${escapeHtml(proc || "")}" data-drill-domain="${escapeHtml(domain || "")}" tabindex="0" role="button"`;
+function drillAttrs(status, proc, domain, specialist) {
+  return `data-drill-status="${escapeHtml(status || "all")}" data-drill-proc="${escapeHtml(proc || "")}" data-drill-domain="${escapeHtml(domain || "")}" data-drill-specialist="${escapeHtml(specialist || "")}" tabindex="0" role="button"`;
 }
 
 // Bảng 1: Theo lĩnh vực
@@ -802,8 +1098,14 @@ function renderDomainSummaryTable(filtered) {
     const d = i.tenLinhVuc || "Chưa xác định";
     counts[d] = (counts[d] || 0) + 1;
   });
-  const domains = Object.keys(counts).sort((a, b) => counts[b] - counts[a]);
+  let domains = Object.keys(counts).sort((a, b) => counts[b] - counts[a]);
   const total = filtered.length;
+  if (tableSortState.domain.key && tableSortState.domain.dir) {
+    const k = tableSortState.domain.key;
+    domains = sortByKey(domains, tableSortState.domain.dir, (d) =>
+      k === "domain" ? d : k === "percent" ? (total ? counts[d] / total : 0) : counts[d]
+    );
+  }
   document.getElementById("domain-summary-count-badge").textContent = `${domains.length} lĩnh vực`;
 
   if (!domains.length) {
@@ -853,7 +1155,16 @@ function renderMatrixTable(filtered) {
     }
     matrix[domain].total++;
   });
-  const domains = Object.keys(matrix).sort((a, b) => matrix[b].total - matrix[a].total);
+  let domains = Object.keys(matrix).sort((a, b) => matrix[b].total - matrix[a].total);
+  if (tableSortState.matrix.key && tableSortState.matrix.dir) {
+    const k = tableSortState.matrix.key;
+    domains = sortByKey(domains, tableSortState.matrix.dir, (d) => {
+      if (k === "domain") return d;
+      if (k === "total") return matrix[d].total;
+      const v = matrix[d][k] || 0;
+      return analyticsMatrixViewMode === "percent" ? (matrix[d].total ? v / matrix[d].total : 0) : v;
+    });
+  }
   if (!domains.length) {
     tbody.innerHTML = `<tr><td colspan="9" class="cell-empty">Không có dữ liệu trong khoảng thời gian này.</td></tr>`;
     return;
@@ -896,7 +1207,11 @@ function renderProcedureDetailTable(filtered) {
     const k = keyMap[item.formulaStatus];
     if (k) stats[p][k]++;
   });
-  const procs = Object.keys(stats).sort((a, b) => stats[b].total - stats[a].total);
+  let procs = Object.keys(stats).sort((a, b) => stats[b].total - stats[a].total);
+  if (tableSortState.procedure.key && tableSortState.procedure.dir) {
+    const k = tableSortState.procedure.key;
+    procs = sortByKey(procs, tableSortState.procedure.dir, (p) => (k === "proc" ? p : (stats[p][k] || 0)));
+  }
   document.getElementById("procedure-count-badge").textContent = `${procs.length} thủ tục`;
   if (!procs.length) {
     tbody.innerHTML = `<tr><td colspan="10" class="cell-empty">Không có dữ liệu trong lĩnh vực hoặc thời gian đã chọn.</td></tr>`;
@@ -920,20 +1235,259 @@ function renderProcedureDetailTable(filtered) {
   }).join("");
 }
 
+// Bảng 3b-1: Tổng hợp lượng hồ sơ theo Chuyên viên được phân công
+function renderSpecialistSummaryTable(filtered) {
+  const tbody = document.getElementById("specialist-summary-tbody");
+  if (!tbody) return;
+  const stats = {};
+  const keyMap = {
+    "Hết hạn": "overdue", "Sắp hết hạn": "near", "Đang xử lý": "processing",
+    "Hoàn thành trước hạn": "before", "Hoàn thành đúng hạn": "ontime",
+    "Hoàn thành trễ hạn": "late", "Hoàn thành": "other"
+  };
+  let assignedTotal = 0;
+  let lockedCount = 0;
+  filtered.forEach((item) => {
+    if (HSMC.isSpecialistEditLocked(item)) lockedCount++;
+    else if (HSMC.isAssignedSpecialist(item)) assignedTotal++;
+  });
+  const eligibleCount = Math.max(0, filtered.length - lockedCount);
+  const hideUnassigned = analyticsSpecialistOnlyAssigned && assignedTotal > 0 && !(analyticsSpecialist && HSMC.isNonSpecialistLabel(analyticsSpecialist));
+  const totals = { total: 0, overdue: 0, near: 0, processing: 0, before: 0, ontime: 0, late: 0, other: 0 };
+
+  filtered.forEach((item) => {
+    const assignedSpec = HSMC.getAssignedSpecialistName(item);
+    if (hideUnassigned && !assignedSpec) return;
+    const spec = assignedSpec || HSMC.getSpecialistDisplayLabel(item);
+    if (!stats[spec]) {
+      stats[spec] = { total: 0, overdue: 0, near: 0, processing: 0, before: 0, ontime: 0, late: 0, other: 0 };
+    }
+    stats[spec].total++;
+    totals.total++;
+    const k = keyMap[item.formulaStatus];
+    if (k) {
+      stats[spec][k]++;
+      totals[k]++;
+    }
+  });
+
+  const getRate = (st) => {
+    const resolved = st.before + st.ontime + st.late;
+    return resolved > 0 ? ((st.before + st.ontime) / resolved) * 100 : null;
+  };
+
+  let specs = Object.keys(stats).sort((a, b) => {
+    const aNon = HSMC.isNonSpecialistLabel(a);
+    const bNon = HSMC.isNonSpecialistLabel(b);
+    if (aNon && !bNon) return 1;
+    if (bNon && !aNon) return -1;
+    return stats[b].total - stats[a].total || a.localeCompare(b, "vi");
+  });
+
+  const total = totals.total;
+  const allFilteredCount = filtered.length;
+  if (tableSortState.specialist.key && tableSortState.specialist.dir) {
+    const k = tableSortState.specialist.key;
+    specs = sortByKey(specs, tableSortState.specialist.dir, (s) => {
+      if (k === "specialist") return s;
+      if (k === "percent") return total ? stats[s].total / total : 0;
+      if (k === "onTimeRate") return getRate(stats[s]);
+      return stats[s][k] || 0;
+    });
+  }
+
+  const realSpecCount = specs.filter((s) => !HSMC.isNonSpecialistLabel(s)).length;
+  const countBadge = document.getElementById("specialist-summary-count-badge");
+  if (countBadge) countBadge.textContent = `${realSpecCount} chuyên viên`;
+  const matchedBadge = document.getElementById("specialist-matched-badge");
+  if (matchedBadge) {
+    matchedBadge.textContent = assignedTotal > 0
+      ? `Đã phân công thực xử lý: ${fmtNum(assignedTotal)}/${fmtNum(eligibleCount)} HS${lockedCount > 0 ? ` (loại ${fmtNum(lockedCount)} HS rút/không TN)` : ""}`
+      : `Chưa khớp hồ sơ từ Sheet "Phân công" (0/${fmtNum(eligibleCount)})`;
+  }
+
+  if (!specs.length) {
+    tbody.innerHTML = `<tr><td colspan="12" class="cell-empty">Không có dữ liệu trong khoảng thời gian hoặc bộ lọc đã chọn.</td></tr>`;
+    return;
+  }
+
+  const cols = [
+    ["overdue", "Hết hạn", "tag-danger"], ["near", "Sắp hết", "tag-warning"], ["processing", "Đang XL", "tag-info"],
+    ["before", "HT trước", "tag-success"], ["ontime", "HT đúng", "tag-success"], ["late", "HT trễ", "tag-orange"],
+    ["other", "HT khác", "tag-neutral"]
+  ];
+
+  const rows = specs.map((spec, idx) => {
+    const st = stats[spec];
+    const p = total ? (st.total / total) * 100 : 0;
+    const rate = getRate(st);
+    const rateHtml = rate === null
+      ? `<span class="muted">—</span>`
+      : `<span class="tag ${rate >= 95 ? "tag-success" : rate >= 80 ? "tag-warning" : "tag-danger"}">${rate.toFixed(1).replace(".", ",")}%</span>`;
+    const isNonSpec = HSMC.isNonSpecialistLabel(spec);
+    return `<tr>
+      <td class="cell-stt">${idx + 1}</td>
+      <td>
+        <button type="button" class="code" data-filter-specialist-proc="${escapeHtml(spec)}" title="Bấm để lọc bảng Thủ tục theo chuyên viên này" style="text-align: left; font-family: inherit; font-weight: 700; ${isNonSpec ? "color: #64748b;" : ""}">
+          ${isNonSpec ? "⚪" : "👤"} ${escapeHtml(spec)}
+        </button>
+      </td>
+      <td class="num"><span class="stat-cell-clickable" ${drillAttrs("all", "", "", spec)} title="Xem danh sách hồ sơ của ${escapeHtml(spec)}">${fmtNum(st.total)}</span></td>
+      <td><div class="visual-bar-wrap"><div class="visual-bar-track"><div class="visual-bar-fill" style="width:${Math.min(100, Math.max(1, p))}%"></div></div><span class="visual-bar-text">${p.toFixed(1).replace(".", ",")}%</span></div></td>
+      ${cols.map(([k, key, cls]) => st[k] > 0
+        ? `<td class="center"><span class="stat-cell-clickable tag ${cls}" ${drillAttrs(key, "", "", spec)} title="Xem danh sách">${fmtNum(st[k])}</span></td>`
+        : `<td class="center muted">-</td>`).join("")}
+      <td class="center">${rateHtml}</td>
+    </tr>`;
+  });
+
+  const grandRate = getRate(totals);
+  rows.push(`<tr class="row-total">
+    <td></td>
+    <td>TỔNG CỘNG</td>
+    <td class="num total"><span class="stat-cell-clickable" ${drillAttrs("all", "", "", "")}>${fmtNum(totals.total)}</span></td>
+    <td><span class="visual-bar-text">100%</span></td>
+    ${cols.map(([k, key]) => totals[k] > 0
+      ? `<td class="center"><span class="stat-cell-clickable" ${drillAttrs(key, "", "", "")}>${fmtNum(totals[k])}</span></td>`
+      : `<td class="center muted">-</td>`).join("")}
+    <td class="center">${grandRate === null ? "—" : grandRate.toFixed(1).replace(".", ",") + "%"}</td>
+  </tr>`);
+  tbody.innerHTML = rows.join("");
+}
+
+// Bảng 3b-2: Lượng hồ sơ theo từng Tên thủ tục hành chính của Chuyên viên được phân công
+function renderSpecialistProcTable(filtered) {
+  const tbody = document.getElementById("specialist-proc-tbody");
+  if (!tbody) return;
+
+  const q = analyticsSpecialistProcSearch.toLowerCase().trim();
+  const scopeBadge = document.getElementById("specialist-proc-scope-badge");
+  if (scopeBadge) {
+    scopeBadge.textContent = analyticsSpecialistProcFilter
+      ? `Chuyên viên: ${analyticsSpecialistProcFilter}`
+      : (analyticsSpecialist ? `Chuyên viên: ${analyticsSpecialist}` : "Tất cả chuyên viên");
+  }
+
+  const keyMap = {
+    "Hết hạn": "overdue", "Sắp hết hạn": "near", "Đang xử lý": "processing",
+    "Hoàn thành trước hạn": "before", "Hoàn thành đúng hạn": "ontime",
+    "Hoàn thành trễ hạn": "late", "Hoàn thành": "other"
+  };
+
+  let assignedTotal = 0;
+  filtered.forEach((item) => {
+    if (HSMC.isAssignedSpecialist(item)) assignedTotal++;
+  });
+  const hideUnassigned =
+    analyticsSpecialistOnlyAssigned &&
+    assignedTotal > 0 &&
+    !(analyticsSpecialistProcFilter && HSMC.isNonSpecialistLabel(analyticsSpecialistProcFilter)) &&
+    !(analyticsSpecialist && HSMC.isNonSpecialistLabel(analyticsSpecialist));
+
+  const pairs = {};
+  const totals = { total: 0, overdue: 0, near: 0, processing: 0, before: 0, ontime: 0, late: 0, other: 0 };
+
+  filtered.forEach((item) => {
+    const assignedSpec = HSMC.getAssignedSpecialistName(item);
+    if (hideUnassigned && !assignedSpec) return;
+    const spec = assignedSpec || HSMC.getSpecialistDisplayLabel(item);
+    if (analyticsSpecialistProcFilter && spec !== analyticsSpecialistProcFilter) return;
+    const proc = item.tenThuTuc || "Chưa xác định thủ tục";
+    if (q && !spec.toLowerCase().includes(q) && !proc.toLowerCase().includes(q)) return;
+
+    const key = spec + "\u0000" + proc;
+    if (!pairs[key]) {
+      pairs[key] = { specialist: spec, proc, total: 0, overdue: 0, near: 0, processing: 0, before: 0, ontime: 0, late: 0, other: 0 };
+    }
+    pairs[key].total++;
+    totals.total++;
+    const k = keyMap[item.formulaStatus];
+    if (k) {
+      pairs[key][k]++;
+      totals[k]++;
+    }
+  });
+
+  let rowsList = Object.values(pairs).sort((a, b) => {
+    const aNon = HSMC.isNonSpecialistLabel(a.specialist);
+    const bNon = HSMC.isNonSpecialistLabel(b.specialist);
+    if (aNon && !bNon) return 1;
+    if (bNon && !aNon) return -1;
+    return a.specialist.localeCompare(b.specialist, "vi") || (b.total - a.total) || a.proc.localeCompare(b.proc, "vi");
+  });
+
+  if (tableSortState["specialist-proc"].key && tableSortState["specialist-proc"].dir) {
+    const k = tableSortState["specialist-proc"].key;
+    rowsList = sortByKey(rowsList, tableSortState["specialist-proc"].dir, (r) =>
+      k === "specialist" ? r.specialist : k === "proc" ? r.proc : (r[k] || 0)
+    );
+  }
+
+  const countBadge = document.getElementById("specialist-proc-count-badge");
+  if (countBadge) countBadge.textContent = `${fmtNum(rowsList.length)} nhóm · ${fmtNum(totals.total)} hồ sơ`;
+
+  if (!rowsList.length) {
+    tbody.innerHTML = `<tr><td colspan="11" class="cell-empty">Không có dữ liệu thủ tục khớp chuyên viên hoặc từ khóa đã chọn.</td></tr>`;
+    return;
+  }
+
+  const cols = [
+    ["overdue", "Hết hạn", "tag-danger"], ["near", "Sắp hết", "tag-warning"], ["processing", "Đang XL", "tag-info"],
+    ["before", "HT trước", "tag-success"], ["ontime", "HT đúng", "tag-success"], ["late", "HT trễ", "tag-orange"],
+    ["other", "HT khác", "tag-neutral"]
+  ];
+
+  const htmlRows = rowsList.map((r, idx) => {
+    const isNonSpec = HSMC.isNonSpecialistLabel(r.specialist);
+    const specHtml = !isNonSpec
+      ? `<span class="tag tag-primary" style="font-weight: 600;">👤 ${escapeHtml(r.specialist)}</span>`
+      : r.specialist === HSMC.UNASSIGNED_LABEL
+        ? `<span class="muted">⚪ ${escapeHtml(r.specialist)}</span>`
+        : `<span class="tag tag-neutral">⚪ ${escapeHtml(r.specialist)}</span>`;
+    return `<tr>
+      <td class="cell-stt">${idx + 1}</td>
+      <td>${specHtml}</td>
+      <td class="cell-proc-wide" title="${escapeHtml(r.proc)}"><b>${escapeHtml(r.proc)}</b></td>
+      <td class="num"><span class="stat-cell-clickable" ${drillAttrs("all", r.proc, "", r.specialist)} title="Xem danh sách hồ sơ">${fmtNum(r.total)}</span></td>
+      ${cols.map(([k, key, cls]) => r[k] > 0
+        ? `<td class="center"><span class="stat-cell-clickable tag ${cls}" ${drillAttrs(key, r.proc, "", r.specialist)} title="Xem danh sách">${fmtNum(r[k])}</span></td>`
+        : `<td class="center muted">-</td>`).join("")}
+    </tr>`;
+  });
+
+  htmlRows.push(`<tr class="row-total">
+    <td></td>
+    <td colspan="2">TỔNG CỘNG</td>
+    <td class="num total"><span class="stat-cell-clickable" ${drillAttrs("all", "", "", analyticsSpecialistProcFilter)}>${fmtNum(totals.total)}</span></td>
+    ${cols.map(([k, key]) => totals[k] > 0
+      ? `<td class="center"><span class="stat-cell-clickable" ${drillAttrs(key, "", "", analyticsSpecialistProcFilter)}>${fmtNum(totals[k])}</span></td>`
+      : `<td class="center muted">-</td>`).join("")}
+  </tr>`);
+  tbody.innerHTML = htmlRows.join("");
+}
+
 // Bảng 4: Danh sách chi tiết theo tình trạng
-function getStatusDetailFilteredDossiers(base) {
+function getStatusDetailFieldFilteredDossiers(base) {
   const q = analyticsStatusDetailSearch.toLowerCase().trim();
   return (base || getFilteredAnalyticsDossiers()).filter((item) => {
-    if (!matchesStatusProgress(item, analyticsStatusDetailFilter)) return false;
-    if (analyticsStatusDetailDomain && item.tenLinhVuc !== analyticsStatusDetailDomain) return false;
+    if (analyticsStatusDetailDomain && (item.tenLinhVuc || "Chưa xác định") !== analyticsStatusDetailDomain) return false;
+    if (analyticsStatusDetailSpecialist && getSpecialistLabel(item) !== analyticsStatusDetailSpecialist) return false;
     return textMatch(item, q, true);
   });
 }
 
-function updateStatusPillCounts(base) {
-  const list = base || getFilteredAnalyticsDossiers();
+function getStatusDetailFilteredDossiers(base) {
+  return getStatusDetailFieldFilteredDossiers(base).filter((item) => {
+    if (!matchesStatusProgress(item, analyticsStatusDetailFilter)) return false;
+    if (analyticsStatusDetailColL && (((item.trangThaiHoSo || "").trim() || "(Trống)") !== analyticsStatusDetailColL)) return false;
+    return true;
+  });
+}
+
+function updateStatusPillCounts(listForPills) {
+  const list = Array.isArray(listForPills) ? listForPills : getStatusDetailFieldFilteredDossiers();
   const counts = { all: list.length };
-  document.querySelectorAll(".status-pill-btn").forEach((btn) => {
+  document.querySelectorAll(".status-pill-btn[data-status]").forEach((btn) => {
     const key = btn.getAttribute("data-status");
     if (key !== "all") counts[key] = list.filter((i) => matchesStatusProgress(i, key)).length;
     const el = btn.querySelector(".pill-count");
@@ -941,17 +1495,60 @@ function updateStatusPillCounts(base) {
   });
 }
 
+function renderStatusDetailColLBar(listForColL) {
+  const bar = document.getElementById("status-detail-col-l-bar");
+  if (!bar) return;
+  const list = Array.isArray(listForColL) ? listForColL : [];
+  const counts = {};
+  list.forEach((item) => {
+    const label = (item.trangThaiHoSo || "").trim() || "(Trống)";
+    counts[label] = (counts[label] || 0) + 1;
+  });
+  const keys = Object.keys(counts).sort((a, b) => counts[b] - counts[a] || a.localeCompare(b, "vi"));
+  if (analyticsStatusDetailColL && !(analyticsStatusDetailColL in counts)) {
+    counts[analyticsStatusDetailColL] = 0;
+    keys.push(analyticsStatusDetailColL);
+  }
+  const pills = [
+    `<span style="font-size: 11.5px; font-weight: 700; color: #475569; margin-right: 4px; white-space: nowrap;">📋 Trạng thái (Cột L):</span>`,
+    `<button type="button" class="status-pill-btn ${!analyticsStatusDetailColL ? "active" : ""}" data-col-l-status="" style="padding: 3px 9px; font-size: 11.5px;"><span>Tất cả</span><span class="pill-count">${fmtNum(list.length)}</span></button>`
+  ];
+  keys.forEach((k) => {
+    const isActive = analyticsStatusDetailColL === k;
+    pills.push(
+      `<button type="button" class="status-pill-btn pill-neutral ${isActive ? "active" : ""}" data-col-l-status="${escapeHtml(k)}" style="padding: 3px 9px; font-size: 11.5px;"><span>${escapeHtml(k)}</span><span class="pill-count">${fmtNum(counts[k])}</span></button>`
+    );
+  });
+  bar.innerHTML = pills.join("");
+}
+
 function renderStatusDetailTable(base) {
   const tbody = document.getElementById("status-detail-tbody");
-  const filtered = getStatusDetailFilteredDossiers(base);
+  const fieldFiltered = getStatusDetailFieldFilteredDossiers(base);
+  const forPills = analyticsStatusDetailColL
+    ? fieldFiltered.filter((i) => ((i.trangThaiHoSo || "").trim() || "(Trống)") === analyticsStatusDetailColL)
+    : fieldFiltered;
+  updateStatusPillCounts(forPills);
+
+  const forColL = fieldFiltered.filter((i) => matchesStatusProgress(i, analyticsStatusDetailFilter));
+  renderStatusDetailColLBar(forColL);
+
+  let filtered = analyticsStatusDetailColL
+    ? forColL.filter((i) => ((i.trangThaiHoSo || "").trim() || "(Trống)") === analyticsStatusDetailColL)
+    : forColL;
+  if (tableSortState["status-detail"].key && tableSortState["status-detail"].dir) {
+    filtered = sortByKey(filtered, tableSortState["status-detail"].dir, (item) => getDossierSortValue(item, tableSortState["status-detail"].key));
+  }
 
   document.getElementById("status-detail-total-badge").textContent = `${fmtNum(filtered.length)} hồ sơ`;
-  let scope = analyticsStatusDetailFilter !== "all" ? `Tình trạng: ${STATUS_KEY_LABELS[analyticsStatusDetailFilter] || analyticsStatusDetailFilter}` : "Tất cả tình trạng";
+  let scope = analyticsStatusDetailFilter !== "all" ? `Tiến độ: ${STATUS_KEY_LABELS[analyticsStatusDetailFilter] || analyticsStatusDetailFilter}` : "Tất cả tiến độ";
+  if (analyticsStatusDetailColL) scope += ` • Cột L: ${analyticsStatusDetailColL}`;
   if (analyticsStatusDetailDomain) scope += ` • Lĩnh vực: ${analyticsStatusDetailDomain}`;
+  if (analyticsStatusDetailSpecialist) scope += ` • Chuyên viên: ${analyticsStatusDetailSpecialist}`;
   if (analyticsStatusDetailSearch) scope += ` • Lọc: "${analyticsStatusDetailSearch}"`;
   document.getElementById("status-detail-scope-badge").textContent = scope;
 
-  document.querySelectorAll(".status-pill-btn").forEach((b) => b.classList.toggle("active", b.getAttribute("data-status") === analyticsStatusDetailFilter));
+  document.querySelectorAll(".status-pill-btn[data-status]").forEach((b) => b.classList.toggle("active", b.getAttribute("data-status") === analyticsStatusDetailFilter));
 
   const emptyDiv = document.getElementById("status-detail-empty");
   const pag = document.getElementById("status-detail-pagination");
@@ -970,9 +1567,10 @@ function renderStatusDetailTable(base) {
 
   tbody.innerHTML = filtered.slice(start, start + STATUS_DETAIL_PAGE_SIZE).map((item, idx) => `<tr>
     <td class="cell-stt">${start + idx + 1}</td>
-    <td><button type="button" class="code" data-code="${escapeHtml(item.maHoSo)}">${escapeHtml(item.maHoSo)}</button> <a href="${HSMC.buildDossierSearchUrl(item.maHoSo)}" target="_blank" rel="noopener noreferrer" class="link-portal" title="Mở trực tiếp trên Một Cửa điện tử" style="text-decoration:none;font-size:12px;opacity:0.8;margin-left:3px;">🌐</a></td>
+    <td><button type="button" class="code" data-code="${escapeHtml(item.maHoSo)}">${escapeHtml(item.maHoSo)}</button> <a href="${escapeHtml(HSMC.buildDossierSearchUrl(item.maHoSo))}" target="_blank" rel="noopener noreferrer" class="link-portal" title="Mở trực tiếp trên Một Cửa điện tử">🌐</a></td>
     <td class="cell-proc" title="${escapeHtml(item.tenThuTuc)}"><b>${escapeHtml(item.tenThuTuc)}</b></td>
     <td>${escapeHtml(item.tenLinhVuc || "-")}</td>
+    <td>${renderSpecialistBadgeHtml(item, false)}</td>
     <td><div>${escapeHtml(item.nguoiNop || item.chuHoSo || "-")}</div><div class="cell-sub">${escapeHtml(item.soDienThoai || "")}</div></td>
     <td class="cell-date">${escapeHtml(item.ngayTiepNhan || "-")}</td>
     <td class="cell-date">${escapeHtml(item.ngayHenTra || "-")}</td>
@@ -990,7 +1588,7 @@ function renderCharts(filtered) {
   if (!container || !window.HSMCCharts) return;
   HSMCCharts.render(container, filtered, {
     parseItemDate,
-    onDrill: (status, proc, domain) => openStatusDetailTab(status || "all", proc || "", domain || "")
+    onDrill: (status, proc, domain, specialist) => openStatusDetailTab(status || "all", proc || "", domain || "", specialist || "")
   });
 }
 
@@ -1001,6 +1599,7 @@ function switchAnalyticsSubtab(target, base) {
     domain: ["subtab-domain-summary-btn", "analytics-panel-domain"],
     matrix: ["subtab-matrix-btn", "analytics-panel-matrix"],
     procedure: ["subtab-procedure-detail-btn", "analytics-panel-procedure"],
+    specialist: ["subtab-specialist-btn", "analytics-panel-specialist"],
     "status-detail": ["subtab-status-detail-btn", "analytics-panel-status-detail"]
   };
   Object.keys(panels).forEach((k) => {
@@ -1017,24 +1616,31 @@ function switchAnalyticsSubtab(target, base) {
   else if (target === "domain") renderDomainSummaryTable(filtered);
   else if (target === "matrix") renderMatrixTable(filtered);
   else if (target === "procedure") renderProcedureDetailTable(filtered);
-  else if (target === "status-detail") renderStatusDetailTable(filtered);
+  else if (target === "specialist") {
+    renderSpecialistSummaryTable(filtered);
+    renderSpecialistProcTable(filtered);
+  } else if (target === "status-detail") renderStatusDetailTable(filtered);
 }
 
 /** Bấm vào số liệu/biểu đồ → mở danh sách chi tiết đúng phạm vi */
-function openStatusDetailTab(statusKey, procedureFilter, domainFilter) {
+function openStatusDetailTab(statusKey, procedureFilter, domainFilter, specialistFilter) {
   const normalize = {
     "Sắp hết hạn": "Sắp hết", "Đang xử lý": "Đang XL", "Hoàn thành trước hạn": "HT trước",
     "Hoàn thành đúng hạn": "HT đúng", "Hoàn thành trễ hạn": "HT trễ", "Hoàn thành": "HT khác"
   };
   analyticsStatusDetailFilter = normalize[statusKey] || statusKey || "all";
+  analyticsStatusDetailColL = "";
   analyticsStatusDetailSearch = procedureFilter || "";
   analyticsStatusDetailDomain = domainFilter || "";
+  analyticsStatusDetailSpecialist = specialistFilter || "";
   analyticsStatusDetailPage = 1;
 
   document.getElementById("status-detail-search-input").value = analyticsStatusDetailSearch;
   analyticsActiveSubtab = "status-detail";
   switchTab("analytics");
   document.getElementById("status-detail-filter-domain").value = analyticsStatusDetailDomain;
+  const specEl = document.getElementById("status-detail-filter-specialist");
+  if (specEl) specEl.value = analyticsStatusDetailSpecialist;
 
   setTimeout(() => {
     const p = document.getElementById("analytics-panel-status-detail");
@@ -1042,26 +1648,317 @@ function openStatusDetailTab(statusKey, procedureFilter, domainFilter) {
   }, 80);
 }
 
+function buildAnalyticsFilterSummary(now, includeDetailFilters) {
+  const dateLabel = analyticsDateFrom || analyticsDateTo
+    ? `${analyticsDateFrom ? formatYMDtoVN(analyticsDateFrom) : "…"} – ${analyticsDateTo ? formatYMDtoVN(analyticsDateTo) : "…"}`
+    : "Toàn thời gian";
+  const parts = [
+    `Ngày xuất: ${HSMC.formatDateTimeVN(now.toISOString())}`,
+    `Thời gian: ${dateLabel}`,
+    `Lĩnh vực: ${analyticsDomain || "Tất cả"}`,
+    `Chuyên viên: ${analyticsSpecialist || "Tất cả"}`,
+    `Trang tính: ${analyticsSheet || "Tất cả"}`
+  ];
+  if (includeDetailFilters) {
+    if (analyticsStatusDetailFilter && analyticsStatusDetailFilter !== "all") {
+      parts.push(`Tiến độ: ${STATUS_KEY_LABELS[analyticsStatusDetailFilter] || analyticsStatusDetailFilter}`);
+    }
+    if (analyticsStatusDetailColL) parts.push(`Trạng thái (Cột L): ${analyticsStatusDetailColL}`);
+    if (analyticsStatusDetailDomain) parts.push(`Lọc Lĩnh vực (DS): ${analyticsStatusDetailDomain}`);
+    if (analyticsStatusDetailSpecialist) parts.push(`Lọc Chuyên viên (DS): ${analyticsStatusDetailSpecialist}`);
+    if (analyticsStatusDetailSearch) parts.push(`Từ khóa: "${analyticsStatusDetailSearch}"`);
+  }
+  return parts.join(" · ");
+}
+
+function checkMissingSpecialistsBeforeExport(list, proceedFn) {
+  const missing = HSMC.findMissingSpecialistDossiers(list);
+  if (missing.total === 0) {
+    proceedFn();
+    return;
+  }
+
+  const host = document.getElementById("export-missing-content");
+  if (!host) {
+    proceedFn();
+    return;
+  }
+
+  pendingExportAction = proceedFn;
+  const completedCount = missing.completedMissing.length;
+  const activeCount = missing.activeMissing.length;
+
+  const summaryParts = [];
+  if (completedCount > 0) {
+    summaryParts.push(`<div style="color: #b91c1c; font-weight: 700;">🔴 ${fmtNum(completedCount)} hồ sơ đã có kết quả / đã hoàn thành nhưng CHƯA phân công chuyên viên (nên điền ngay để bảng Chuyên viên khớp 100%).</div>`);
+  }
+  if (activeCount > 0) {
+    summaryParts.push(`<div style="color: #92400e; font-weight: 600;">🟡 ${fmtNum(activeCount)} hồ sơ đang xử lý / mới tiếp nhận chưa phân công chuyên viên.</div>`);
+  }
+
+  const maxShow = 40;
+  const shown = missing.allMissing.slice(0, maxShow);
+  const rowsHtml = shown.map((item, idx) => {
+    const isCompletedItem = (item.formulaStatus || "").startsWith("Hoàn thành") || HSMC.isMeaningfulCell(item.ngayKetThuc);
+    return `<tr>
+      <td class="cell-stt">${idx + 1}</td>
+      <td><span style="font-family: ui-monospace, Consolas, monospace; font-weight: 700; color: #1e40af;">${escapeHtml(item.maHoSo || "")}</span></td>
+      <td>${getStatusBadge(item.trangThaiHoSo)}${isCompletedItem ? ' <span class="tag tag-danger" style="font-size: 10px;">Cần điền</span>' : ""}</td>
+      <td class="cell-date">${escapeHtml(item.ngayTiepNhan || "---")}</td>
+      <td style="max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="${escapeHtml(item.tenThuTuc || "")}">${escapeHtml(item.tenThuTuc || "---")}</td>
+      <td class="center"><button type="button" class="btn btn-primary btn-xs btn-fill-missing-spec" data-code="${escapeHtml(item.maHoSo || "")}">✏️ Điền CV</button></td>
+    </tr>`;
+  }).join("");
+
+  const overflowHtml = missing.total > maxShow
+    ? `<div class="muted" style="font-size: 11.5px; margin-top: 6px;">… và còn ${fmtNum(missing.total - maxShow)} hồ sơ chưa phân công khác.</div>`
+    : "";
+
+  host.innerHTML = `
+    <div style="background: #fffbeb; border: 1px solid #fde68a; border-left: 4px solid #d97706; border-radius: 7px; padding: 10px 12px; margin-bottom: 10px; font-size: 12.5px; line-height: 1.55;">
+      ${summaryParts.join("")}
+      <div style="color: #475569; margin-top: 4px; font-size: 12px;">Bấm <b>✏️ Điền CV</b> ở từng dòng để mở trực tiếp ô cập nhật chuyên viên lên Google Sheet, hoặc bấm <b>📥 Vẫn tiếp tục xuất Excel</b> nếu muốn xuất ngay.</div>
+    </div>
+    <div class="table-container" style="max-height: 320px; overflow-y: auto;">
+      <table>
+        <thead>
+          <tr>
+            <th style="width: 40px;">STT</th>
+            <th style="width: 155px;">Mã hồ sơ</th>
+            <th style="width: 150px;">Trạng thái (Cột L)</th>
+            <th style="width: 115px;">Tiếp nhận</th>
+            <th>Tên thủ tục</th>
+            <th class="center" style="width: 96px;">Thao tác</th>
+          </tr>
+        </thead>
+        <tbody>${rowsHtml}</tbody>
+      </table>
+    </div>
+    ${overflowHtml}
+  `;
+
+  openModal("export-missing-specialist-modal");
+}
+
+function runExportAnalyticsExcelNow() {
+  const filtered = getFilteredAnalyticsDossiers();
+  if (!filtered.length) {
+    showToast("Không có dữ liệu thống kê khớp bộ lọc hiện tại để xuất Excel.", "warning");
+    return;
+  }
+  const now = new Date();
+  const hasLocalDetailFilters =
+    analyticsStatusDetailFilter !== "all" ||
+    !!analyticsStatusDetailColL ||
+    !!analyticsStatusDetailDomain ||
+    !!analyticsStatusDetailSpecialist ||
+    !!analyticsStatusDetailSearch;
+
+  let detailList = hasLocalDetailFilters ? getStatusDetailFilteredDossiers(filtered) : filtered.slice();
+  if (tableSortState["status-detail"].key && tableSortState["status-detail"].dir) {
+    detailList = sortByKey(detailList, tableSortState["status-detail"].dir, (item) => getDossierSortValue(item, tableSortState["status-detail"].key));
+  }
+
+  const filterSummary = buildAnalyticsFilterSummary(now, false);
+  const detailFilterSummary = buildAnalyticsFilterSummary(now, hasLocalDetailFilters);
+
+  try {
+    const sheets = HSMC.buildAnalyticsExcelSheets({
+      filtered,
+      detailList,
+      now,
+      filterSummary,
+      detailFilterSummary,
+      onlyAssigned: analyticsSpecialistOnlyAssigned,
+      selectedSpecialist: analyticsSpecialist,
+      specialistProcFilter: analyticsSpecialistProcFilter,
+      specialistProcSearch: analyticsSpecialistProcSearch,
+      holidaySet: cachedHolidaySet
+    });
+    const stamp = formatDateToYMD(now);
+    const res = HSMC.downloadXlsx(`Bao_Cao_Thong_Ke_Ho_So_${stamp}.xlsx`, sheets);
+    showToast(`📊 Đã xuất Excel "${res.filename}" (${res.sheetCount} sheet, ${fmtNum(filtered.length)} hồ sơ)!`, "success");
+  } catch (err) {
+    showToast("❌ Lỗi xuất Excel: " + (err && err.message ? err.message : err), "error");
+  }
+}
+
+function exportAnalyticsExcel() {
+  const filtered = getFilteredAnalyticsDossiers();
+  if (!filtered.length) {
+    showToast("Không có dữ liệu thống kê khớp bộ lọc hiện tại để xuất Excel.", "warning");
+    return;
+  }
+  checkMissingSpecialistsBeforeExport(filtered, runExportAnalyticsExcelNow);
+}
+
+function runExportStatusDetailExcelNow() {
+  let list = getStatusDetailFilteredDossiers();
+  if (!list.length) {
+    showToast("Không có hồ sơ nào trong danh sách lọc hiện tại để xuất Excel.", "warning");
+    return;
+  }
+  if (tableSortState["status-detail"].key && tableSortState["status-detail"].dir) {
+    list = sortByKey(list, tableSortState["status-detail"].dir, (item) => getDossierSortValue(item, tableSortState["status-detail"].key));
+  }
+  const now = new Date();
+  const filterSummary = buildAnalyticsFilterSummary(now, true);
+  try {
+    const sheets = HSMC.buildStatusDetailExcelSheets({
+      list,
+      now,
+      filterSummary,
+      holidaySet: cachedHolidaySet
+    });
+    const stamp = formatDateToYMD(now);
+    const res = HSMC.downloadXlsx(`Danh_Sach_Ho_So_Loc_${stamp}.xlsx`, sheets);
+    showToast(`📥 Đã xuất Excel "${res.filename}" (${fmtNum(list.length)} hồ sơ + tổng hợp trạng thái)!`, "success");
+  } catch (err) {
+    showToast("❌ Lỗi xuất Excel: " + (err && err.message ? err.message : err), "error");
+  }
+}
+
+function exportStatusDetailExcel() {
+  const list = getStatusDetailFilteredDossiers();
+  if (!list.length) {
+    showToast("Không có hồ sơ nào trong danh sách lọc hiện tại để xuất Excel.", "warning");
+    return;
+  }
+  checkMissingSpecialistsBeforeExport(list, runExportStatusDetailExcelNow);
+}
+
 // ----------------------------------------------------
 // TAB 4: CÀI ĐẶT
 // ----------------------------------------------------
+function setWarnPercentSelect(id, value) {
+  const sel = document.getElementById(id);
+  if (!sel) return;
+  const v = String(value);
+  if (!Array.from(sel.options).some((o) => o.value === v)) {
+    const o = document.createElement("option");
+    o.value = v;
+    o.textContent = `≤ ${v.replace(".", ",")}% thời gian`;
+    sel.appendChild(o);
+  }
+  sel.value = v;
+}
+
+function updateWarnRuleUnitHint() {
+  const el = document.getElementById("settings-warn-rule-unit");
+  const method = document.getElementById("settings-calc-method");
+  if (!el || !method) return;
+  if (method.value === "working_days") {
+    el.innerHTML = `Tỷ lệ thời gian còn lại được tính theo <b>ngày làm việc</b> (trừ T7, CN, ngày lễ). Hồ sơ có hạn hôm nay hoặc đã qua hạn (<code>≤ 0</code> ngày) luôn được báo <b>Hết hạn</b>.`;
+  } else {
+    el.innerHTML = `Tỷ lệ thời gian còn lại được tính theo <b>ngày tự nhiên</b> (<code>(INT(G) - TODAY()) / (INT(G) - INT(F))</code>, khớp công thức Sheet). Hồ sơ có hạn hôm nay hoặc đã qua hạn (<code>≤ 0</code> ngày) luôn được báo <b>Hết hạn</b>.`;
+  }
+}
+
+function renderOnlineHolidaysBox(list, source) {
+  const box = document.getElementById("settings-online-holidays-box");
+  const countSpan = document.getElementById("settings-online-holidays-count");
+  const tagsContainer = document.getElementById("settings-online-holidays-tags");
+  const statusSpan = document.getElementById("settings-online-holidays-status");
+  if (!box || !countSpan || !tagsContainer) return;
+
+  if (!Array.isArray(list) || list.length === 0) {
+    box.style.display = "none";
+    countSpan.textContent = "0";
+    tagsContainer.innerHTML = "";
+    return;
+  }
+
+  box.style.display = "block";
+  countSpan.textContent = String(list.length);
+  if (statusSpan) {
+    const srcName = source === "nager" ? "Nager.Date API" : "Google Calendar VN";
+    statusSpan.textContent = "Nguồn: " + srcName;
+  }
+
+  tagsContainer.innerHTML = list.map((item) => {
+    const dStr = escapeHtml(item.date || "");
+    const nameStr = escapeHtml(item.name || "Ngày lễ");
+    return `<span style="display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; background: #e0f2fe; color: #0369a1; border: 1px solid #bae6fd; border-radius: 4px; font-size: 11px; font-weight: 500;" title="${nameStr}">` +
+      `📅 <b>${dStr}</b>: ${nameStr}` +
+      `</span>`;
+  }).join("");
+}
+
+async function handleFetchOnlineHolidays(showNotification = true) {
+  const btn = document.getElementById("settings-btn-fetch-online-holidays");
+  const originalText = btn ? btn.innerHTML : "";
+  if (btn) {
+    btn.disabled = true;
+    btn.innerHTML = "⏳ Đang tải...";
+  }
+
+  try {
+    const fetchFunc = async (u) => {
+      try {
+        const text = await webFetchText(u);
+        if (text) return text;
+      } catch (e) {}
+      const res = await fetch(u, { cache: "no-store" });
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      return res.text();
+    };
+
+    const currentYear = new Date().getFullYear();
+    const result = await HSMC.fetchOnlineHolidays(currentYear, fetchFunc);
+    if (result && Array.isArray(result.holidays) && result.holidays.length > 0) {
+      autoHolidays = result.holidays;
+      autoHolidaysSource = result.source || "google";
+      await storageSet({ autoHolidays: autoHolidays, autoHolidaysSource: autoHolidaysSource });
+      renderOnlineHolidaysBox(autoHolidays, autoHolidaysSource);
+      if (showNotification) {
+        const srcLabel = autoHolidaysSource === "nager" ? "Nager.Date API" : "Google Calendar VN";
+        showToast(`✅ Đã tải thành công ${autoHolidays.length} ngày lễ từ ${srcLabel}.`, "success");
+      }
+      return autoHolidays;
+    } else {
+      throw new Error("Không lấy được dữ liệu ngày lễ hợp lệ từ API.");
+    }
+  } catch (err) {
+    if (showNotification) {
+      showToast("❌ Không thể tải ngày lễ trực tuyến: " + (err.message || err), "error");
+    }
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.innerHTML = originalText;
+    }
+  }
+}
+
 function loadSettingsIntoForm() {
   Storage.get([
-    "sheetUrl", "lastSheetUrl", "thresholdUnder7", "thresholdOver7", "calcMethod",
+    "sheetUrl", "lastSheetUrl", "warnPercentMid", "warnPercentLong", "ruleVersion", "calcMethod",
     "checkInterval", "availableFields", "selectedFields", "availableStatuses", "selectedStatuses", "extraHolidays",
-    "columnMapping", "enableStepTracking", "stepDefinitions", "sheetHeaders"
+    "autoHolidays", "autoHolidaysSource", "availableSheets", "selectedSheets", "customSheets",
+    "columnMapping", "enableStepTracking", "stepDefinitions", "sheetHeaders",
+    "assignmentSheetName", "assignmentCodeCol", "assignmentAssigneeCol", "assignmentMeta",
+    "googleOAuthClientId"
   ], (data) => {
     let url = data.sheetUrl || data.lastSheetUrl || "";
     if (!url) {
       try { url = localStorage.getItem("hoSoMotCua_savedSheetUrl") || ""; } catch (e) {}
     }
+    const rule = HSMC.resolveRuleConfig(data);
     document.getElementById("settings-sheet-url").value = url || "";
-    document.getElementById("settings-threshold-under7").value = data.thresholdUnder7 ?? HSMC.DEFAULTS.thresholdUnder7;
-    document.getElementById("settings-threshold-over7").value = data.thresholdOver7 ?? HSMC.DEFAULTS.thresholdOver7;
-    document.getElementById("settings-calc-method").value = data.calcMethod || HSMC.DEFAULTS.calcMethod;
+    setWarnPercentSelect("settings-warn-percent-mid", rule.warnPercentMid);
+    setWarnPercentSelect("settings-warn-percent-long", rule.warnPercentLong);
+    document.getElementById("settings-calc-method").value = rule.calcMethod;
+    updateWarnRuleUnitHint();
     document.getElementById("settings-check-interval").value = String(data.checkInterval ?? HSMC.DEFAULTS.checkInterval);
     document.getElementById("settings-extra-holidays").value =
       data.extraHolidays === undefined ? HSMC.DEFAULT_EXTRA_HOLIDAYS : data.extraHolidays;
+
+    autoHolidays = Array.isArray(data.autoHolidays) ? data.autoHolidays : [];
+    autoHolidaysSource = data.autoHolidaysSource || "";
+    renderOnlineHolidaysBox(autoHolidays, autoHolidaysSource);
+    if (!autoHolidays || autoHolidays.length === 0) {
+      handleFetchOnlineHolidays(false).catch(() => {});
+    }
 
     columnMapping = Object.assign({}, HSMC.DEFAULT_COLUMN_MAPPING, data.columnMapping || {});
     enableStepTracking = !!data.enableStepTracking;
@@ -1073,23 +1970,425 @@ function loadSettingsIntoForm() {
     renderColumnMappingForm(columnMapping, detectedSheetHeaders);
     renderStepTrackingForm(enableStepTracking, stepDefinitions, detectedSheetHeaders);
 
-    if (IS_DESKTOP) {
-      apiFetch("/api/autostart")
-        .then((r) => (r.ok ? r.json() : {}))
-        .then((res) => {
-          const chk = document.getElementById("settings-autostart");
-          if (chk && res && res.success) chk.checked = !!res.enabled;
-        })
-        .catch(() => {});
-    }
-
-    // Nếu chưa quét danh mục: lấy từ dữ liệu đã tải
     const availableFields = (data.availableFields && data.availableFields.length) ? data.availableFields : uniqueSorted(allDossiers, "tenLinhVuc");
     const availableStatuses = (data.availableStatuses && data.availableStatuses.length) ? data.availableStatuses : uniqueSorted(allDossiers, "trangThaiHoSo");
     const defaultSelStatuses = availableStatuses.filter((s) => HSMC.isMonitoredStatusByDefault(s));
     renderCheckboxList("settings-fields-container", availableFields, (data.selectedFields && data.selectedFields.length) ? data.selectedFields : availableFields, "field");
     renderCheckboxList("settings-statuses-container", availableStatuses, (data.selectedStatuses && data.selectedStatuses.length) ? data.selectedStatuses : defaultSelStatuses, "status");
+
+    // Danh sách Sheet theo dõi
+    const availSheets = (data.availableSheets && data.availableSheets.length) ? data.availableSheets : [HSMC.SHEET_NAME];
+    const selSheets = (data.selectedSheets && data.selectedSheets.length) ? data.selectedSheets : [HSMC.SHEET_NAME];
+    renderCheckboxList("settings-sheets-container", availSheets, selSheets, "sheet");
+    const customSheetsEl = document.getElementById("settings-custom-sheets");
+    if (customSheetsEl && data.customSheets) customSheetsEl.value = data.customSheets;
+
+    // Cấu hình Sheet Phân công Chuyên viên
+    const assignSheetEl = document.getElementById("settings-assign-sheet");
+    const assignCodeEl = document.getElementById("settings-assign-code-col");
+    const assignPersonEl = document.getElementById("settings-assign-person-col");
+    if (assignSheetEl) {
+      assignSheetEl.value = data.assignmentSheetName === undefined ? HSMC.ASSIGNMENT_SHEET_NAME : data.assignmentSheetName;
+    }
+    if (assignCodeEl) assignCodeEl.value = data.assignmentCodeCol || HSMC.DEFAULT_ASSIGNMENT_CONFIG.codeCol;
+    if (assignPersonEl) assignPersonEl.value = data.assignmentAssigneeCol || HSMC.DEFAULT_ASSIGNMENT_CONFIG.assigneeCol;
+    updateAssignmentStatusBadge(data.assignmentMeta || lastAssignmentMeta);
+
+    googleOAuthClientId = data.googleOAuthClientId || "";
+    const clientIdEl = document.getElementById("settings-google-client-id");
+    if (clientIdEl) clientIdEl.value = googleOAuthClientId;
+    refreshWebGoogleOAuthStatus();
   });
+}
+
+// ----------------------------------------------------
+// GOOGLE OAUTH 2.0 (WEB POPUP) & SHEETS API v4
+// ----------------------------------------------------
+function getWebOAuthRedirectUri() {
+  return window.location.origin + window.location.pathname;
+}
+
+function readWebOAuthSession() {
+  try {
+    const raw = localStorage.getItem(WEB_OAUTH_SESSION_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+function writeWebOAuthSession(sess) {
+  try {
+    if (!sess) localStorage.removeItem(WEB_OAUTH_SESSION_KEY);
+    else localStorage.setItem(WEB_OAUTH_SESSION_KEY, JSON.stringify(sess));
+  } catch (e) {}
+}
+
+function setSettingsOAuthMsg(text, type) {
+  const el = document.getElementById("settings-oauth-msg");
+  if (!el) return;
+  el.textContent = text || "";
+  el.className = "specialist-editor-msg" + (type ? " msg-" + type : "");
+}
+
+function setModalSpecialistMsg(text, type) {
+  const el = document.getElementById("modal-specialist-msg");
+  if (!el) return;
+  el.textContent = text || "";
+  el.className = "specialist-editor-msg" + (type ? " msg-" + type : "");
+}
+
+function refreshWebGoogleOAuthStatus() {
+  const s = readWebOAuthSession();
+  const hasToken = !!(s && s.accessToken);
+  const expired = hasToken ? (Number(s.expiresAt || 0) <= Date.now() + 30000) : true;
+  googleOAuthStatus = {
+    signedIn: hasToken,
+    expired,
+    email: (s && s.email) || "",
+    name: (s && s.name) || "",
+    expiresAt: (s && s.expiresAt) || 0,
+    redirectUri: getWebOAuthRedirectUri()
+  };
+
+  const badge = document.getElementById("settings-oauth-status-badge");
+  const signinBtn = document.getElementById("settings-btn-google-signin");
+  const logoutBtn = document.getElementById("settings-btn-google-logout");
+  const redirectEl = document.getElementById("settings-oauth-redirect-uri");
+  const isReady = hasToken && !expired;
+
+  if (badge) {
+    if (isReady) {
+      badge.className = "badge-pill";
+      badge.style.background = "#dcfce7";
+      badge.style.color = "#15803d";
+      badge.style.border = "1px solid #bbf7d0";
+      badge.textContent = `🟢 Đã kết nối: ${googleOAuthStatus.email || "Tài khoản Google"}`;
+    } else if (hasToken && expired) {
+      badge.className = "badge-pill badge-warning";
+      badge.style.background = "";
+      badge.style.color = "";
+      badge.style.border = "";
+      badge.textContent = `🟡 Phiên hết hạn (${googleOAuthStatus.email || "cần đăng nhập lại"})`;
+    } else {
+      badge.className = "badge-pill badge-total";
+      badge.style.background = "";
+      badge.style.color = "";
+      badge.style.border = "";
+      badge.textContent = "⚪ Chưa đăng nhập Google";
+    }
+  }
+  if (signinBtn) signinBtn.textContent = isReady ? "🔄 Đổi tài khoản Google" : "🔐 Đăng nhập Google";
+  if (logoutBtn) logoutBtn.style.display = hasToken ? "inline-flex" : "none";
+  if (redirectEl) redirectEl.textContent = googleOAuthStatus.redirectUri;
+  renderModalOAuthStrip();
+  return googleOAuthStatus;
+}
+
+function renderModalOAuthStrip() {
+  const strip = document.getElementById("modal-specialist-oauth-strip");
+  if (!strip) return;
+  const st = googleOAuthStatus || {};
+  const isReady = !!(st.signedIn && !st.expired);
+  if (!googleOAuthClientId) {
+    strip.innerHTML = `
+      <span>⚠️ <b>Chưa cấu hình Google OAuth Client ID</b> để ghi lên Google Sheet.</span>
+      <button type="button" id="modal-btn-goto-oauth-settings" class="btn btn-primary btn-xs">⚙️ Cài đặt Google OAuth</button>
+    `;
+    return;
+  }
+  if (isReady) {
+    strip.innerHTML = `
+      <span>🟢 Google: <b>${escapeHtml(st.email || "Đã đăng nhập")}</b></span>
+      <button type="button" id="modal-btn-oauth-signin" class="btn btn-secondary btn-xs">🔄 Đổi tài khoản</button>
+    `;
+    return;
+  }
+  strip.innerHTML = `
+    <span>${st.signedIn && st.expired ? `🟡 Phiên Google (${escapeHtml(st.email || "")}) đã hết hạn.` : "🔒 Chưa đăng nhập tài khoản Google."}</span>
+    <button type="button" id="modal-btn-oauth-signin" class="btn btn-primary btn-xs">🔐 Đăng nhập Google</button>
+  `;
+}
+
+function randomWebOAuthState() {
+  const arr = new Uint8Array(24);
+  crypto.getRandomValues(arr);
+  return Array.from(arr, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+async function startWebGoogleOAuthSignIn(sourceContext) {
+  const cidInput = document.getElementById("settings-google-client-id");
+  const cid = (sourceContext === "settings" && cidInput ? cidInput.value.trim() : "") || googleOAuthClientId.trim();
+  if (!cid) {
+    const msg = "Chưa nhập Google OAuth Client ID. Vui lòng nhập Client ID trong tab Cài đặt.";
+    if (sourceContext === "modal") setModalSpecialistMsg("⚠️ " + msg, "error");
+    else setSettingsOAuthMsg("❌ " + msg, "error");
+    showToast(msg, "warning");
+    return;
+  }
+  googleOAuthClientId = cid;
+  await storageSet({ googleOAuthClientId: cid });
+
+  const state = randomWebOAuthState();
+  webOAuthPendingState = state;
+  webOAuthPendingSource = sourceContext || "settings";
+
+  const params = new URLSearchParams({
+    client_id: cid,
+    redirect_uri: getWebOAuthRedirectUri(),
+    response_type: "token",
+    scope: HSMC.GOOGLE_OAUTH_SCOPES,
+    state,
+    prompt: "select_account",
+    include_granted_scopes: "true"
+  });
+  const url = "https://accounts.google.com/o/oauth2/v2/auth?" + params.toString();
+  const popup = window.open(url, "hsmc_google_oauth", "width=520,height=640,menubar=no,toolbar=no,status=no");
+  if (!popup) {
+    const msg = "Trình duyệt đã chặn cửa sổ bật lên (popup). Hãy cho phép popup cho trang này rồi bấm Đăng nhập Google lại.";
+    if (sourceContext === "modal") setModalSpecialistMsg("❌ " + msg, "error");
+    else setSettingsOAuthMsg("❌ " + msg, "error");
+    showToast(msg, "error");
+    return;
+  }
+  const waitMsg = "🌐 Đã mở cửa sổ đăng nhập Google. Vui lòng chọn tài khoản có quyền chỉnh sửa Sheet...";
+  if (sourceContext === "modal") setModalSpecialistMsg(waitMsg, "info");
+  else setSettingsOAuthMsg(waitMsg, "info");
+}
+
+window.addEventListener("message", async (e) => {
+  if (e.origin !== window.location.origin || !e.data || e.data.type !== "HSMC_GOOGLE_OAUTH_CALLBACK") return;
+  const src = webOAuthPendingSource || "settings";
+  const expectedState = webOAuthPendingState;
+  webOAuthPendingState = "";
+
+  const report = (msg, type) => {
+    if (src === "modal") setModalSpecialistMsg(msg, type);
+    else setSettingsOAuthMsg(msg, type);
+    showToast(msg.replace(/^[✅❌ℹ️⚠️]\s*/, ""), type === "error" ? "error" : "success");
+  };
+
+  if (e.data.error) {
+    report("❌ Google từ chối đăng nhập: " + e.data.error, "error");
+    return;
+  }
+  if (!expectedState || e.data.state !== expectedState || !e.data.access_token) {
+    report("❌ Xác thực Google không hợp lệ hoặc bị hủy.", "error");
+    return;
+  }
+
+  let email = "";
+  let name = "";
+  try {
+    const r = await fetch("https://www.googleapis.com/oauth2/v3/userinfo", {
+      headers: { Authorization: "Bearer " + e.data.access_token }
+    });
+    if (r.ok) {
+      const info = await r.json();
+      email = (info && info.email) || "";
+      name = (info && info.name) || "";
+    }
+  } catch (err) {}
+
+  writeWebOAuthSession({
+    accessToken: e.data.access_token,
+    expiresAt: Date.now() + Math.max(60, Number(e.data.expires_in) || 3600) * 1000,
+    email,
+    name
+  });
+  refreshWebGoogleOAuthStatus();
+  report(`✅ Đã đăng nhập Google: ${email || "Thành công"}!`, "success");
+});
+
+function logoutWebGoogleOAuth() {
+  const s = readWebOAuthSession();
+  if (s && s.accessToken) {
+    fetch("https://oauth2.googleapis.com/revoke?token=" + encodeURIComponent(s.accessToken), { method: "POST" }).catch(() => {});
+  }
+  writeWebOAuthSession(null);
+  refreshWebGoogleOAuthStatus();
+  setSettingsOAuthMsg("ℹ️ Đã đăng xuất tài khoản Google.", "info");
+  showToast("Đã đăng xuất tài khoản Google.", "info");
+}
+
+async function callWebGoogleSheetsApi(req) {
+  const s = readWebOAuthSession();
+  if (!s || !s.accessToken) {
+    return { ok: false, status: 401, data: { error: { status: "NOT_SIGNED_IN", message: "NOT_SIGNED_IN" } }, email: "" };
+  }
+  if (Number(s.expiresAt || 0) <= Date.now() + 5000) {
+    return { ok: false, status: 401, data: { error: { status: "TOKEN_EXPIRED", message: "TOKEN_EXPIRED" } }, email: s.email || "" };
+  }
+  const method = String(req.method || "GET").toUpperCase();
+  const opts = {
+    method,
+    cache: "no-store",
+    headers: { Authorization: "Bearer " + s.accessToken }
+  };
+  if (method !== "GET" && req.body !== undefined && req.body !== null) {
+    opts.headers["Content-Type"] = "application/json; charset=utf-8";
+    opts.body = typeof req.body === "string" ? req.body : JSON.stringify(req.body);
+  }
+  const res = await fetch("https://sheets.googleapis.com" + req.path, opts);
+  const text = await res.text();
+  let parsed = text;
+  try { parsed = text ? JSON.parse(text) : {}; } catch (e) {}
+  return { ok: res.ok, status: res.status, data: parsed, email: s.email || "" };
+}
+
+function collectRealSpecialists() {
+  const set = new Set();
+  (allDossiers || []).forEach((d) => {
+    const s = HSMC.getAssignedSpecialistName(d);
+    if (s) set.add(s);
+  });
+  return Array.from(set).sort((a, b) => a.localeCompare(b, "vi"));
+}
+
+function syncModalSpecialistEditorControls() {
+  const inp = document.getElementById("modal-specialist-input");
+  const saveBtn = document.getElementById("modal-btn-save-specialist");
+  if (!inp) return;
+  const val = inp.value.trim();
+  const normVal = val ? HSMC.normalizeSpecialistName(val) : "";
+  document.querySelectorAll("#modal-specialist-chips .specialist-chip").forEach((chip) => {
+    chip.classList.toggle("active", !!normVal && chip.dataset.specialist === normVal);
+  });
+  if (saveBtn && !modalSpecialistSaving) {
+    saveBtn.textContent = normVal ? "💾 Lưu lên Google Sheet" : "💾 Xóa trắng trên Sheet";
+  }
+}
+
+async function applyLocalSpecialistUpdate(maHoSo, cleanedSpecialist, sheetRes) {
+  const targetNorm = HSMC.normalizeDossierCode(maHoSo);
+  (allDossiers || []).forEach((d) => {
+    if (d && HSMC.normalizeDossierCode(d.maHoSo) === targetNorm) d.chuyenVien = cleanedSpecialist;
+  });
+  (currentAlerts || []).forEach((d) => {
+    if (d && HSMC.normalizeDossierCode(d.maHoSo) === targetNorm) d.chuyenVien = cleanedSpecialist;
+  });
+
+  const realSpecs = collectRealSpecialists();
+  const matchedDossiers = (allDossiers || []).filter((d) => HSMC.isAssignedSpecialist(d)).length;
+  lastAssignmentMeta = Object.assign({}, lastAssignmentMeta || {}, {
+    sheetName: (sheetRes && sheetRes.sheetTitle) || assignSheetNameConfig || HSMC.ASSIGNMENT_SHEET_NAME,
+    found: true,
+    matchedDossiers,
+    specialistCount: realSpecs.length,
+    detectedCols: {
+      codeCol: (sheetRes && sheetRes.codeCol) || assignCodeColConfig || "B",
+      assigneeCol: (sheetRes && sheetRes.assigneeCol) || assignAssigneeColConfig || "C"
+    }
+  });
+
+  await storageSet({ allDossiers, currentAlerts, assignmentMeta: lastAssignmentMeta });
+  updateAssignmentStatusBadge(lastAssignmentMeta);
+  populateLookupDropdowns();
+  renderAlertsTable();
+  if (document.getElementById("view-lookup").style.display !== "none") renderLookupTable();
+  if (document.getElementById("view-analytics").style.display !== "none") renderAnalytics();
+}
+
+async function handleSaveModalSpecialist() {
+  if (modalSpecialistSaving || !currentModalDossierCode) return;
+  const item = allDossiers.find((d) => d.maHoSo === currentModalDossierCode) ||
+    currentAlerts.find((d) => d.maHoSo === currentModalDossierCode);
+  if (!item) return;
+
+  if (HSMC.isSpecialistEditLocked(item)) {
+    setModalSpecialistMsg(`🔒 Đã khóa phân công đối với hồ sơ "${HSMC.getSpecialistEditLockReason(item)}".`, "error");
+    return;
+  }
+  if (!HSMC.isValidSheetUrl(sheetUrl)) {
+    setModalSpecialistMsg("❌ Chưa có liên kết Google Sheet hợp lệ trong tab Cài đặt.", "error");
+    return;
+  }
+  if (!googleOAuthClientId) {
+    setModalSpecialistMsg("⚠️ Chưa nhập Google OAuth Client ID. Bấm '⚙️ Cài đặt Google OAuth' ở trên.", "error");
+    return;
+  }
+  const st = refreshWebGoogleOAuthStatus();
+  if (!st.signedIn || st.expired) {
+    setModalSpecialistMsg("🔒 Vui lòng bấm '🔐 Đăng nhập Google' ở khung trên trước khi lưu lên Google Sheet.", "error");
+    return;
+  }
+
+  const inp = document.getElementById("modal-specialist-input");
+  const saveBtn = document.getElementById("modal-btn-save-specialist");
+  const clearBtn = document.getElementById("modal-btn-clear-specialist");
+  const rawVal = inp ? inp.value : "";
+
+  modalSpecialistSaving = true;
+  if (saveBtn) { saveBtn.disabled = true; saveBtn.textContent = "⏳ Đang lưu lên Sheet..."; }
+  if (clearBtn) clearBtn.disabled = true;
+  setModalSpecialistMsg("⏳ Đang đối chiếu mã hồ sơ và cập nhật Google Sheets API v4...", "info");
+
+  try {
+    const res = await HSMC.updateAssignmentInGoogleSheet({
+      item,
+      maHoSo: item.maHoSo,
+      sheetUrl,
+      assignSheetName: assignSheetNameConfig,
+      codeCol: assignCodeColConfig,
+      assigneeCol: assignAssigneeColConfig,
+      newSpecialist: rawVal
+    }, callWebGoogleSheetsApi);
+
+    await applyLocalSpecialistUpdate(item.maHoSo, res.specialist, res);
+
+    const badgeHost = document.getElementById("modal-specialist-badge-host");
+    if (badgeHost) badgeHost.innerHTML = renderSpecialistBadgeHtml(item, true);
+
+    const chipsHost = document.getElementById("modal-specialist-chips");
+    if (chipsHost) {
+      const specs = collectRealSpecialists();
+      chipsHost.innerHTML = specs.length
+        ? specs.map((s) => `<button type="button" class="specialist-chip ${s === res.specialist ? "active" : ""}" data-specialist="${escapeHtml(s)}">${escapeHtml(s)}</button>`).join("")
+        : `<span class="muted" style="font-size: 11.5px;">Chưa có chuyên viên nào trong Sheet "Phân công".</span>`;
+    }
+    if (inp) inp.value = res.specialist || "";
+
+    let successMsg = "";
+    if (res.action === "appended") {
+      successMsg = `✅ Đã thêm dòng ${res.rowNumber} (Cột ${res.codeCol}–${res.assigneeCol}) trên Sheet "${res.sheetTitle}": ${res.specialist}`;
+    } else if (res.action === "cleared") {
+      successMsg = `✅ Đã xóa trắng Cột ${res.assigneeCol} (dòng ${res.rowNumber}) trên Sheet "${res.sheetTitle}".`;
+    } else if (res.action === "noop") {
+      successMsg = `ℹ️ Hồ sơ này chưa có trong Sheet "${res.sheetTitle}" nên giữ trạng thái chưa phân công.`;
+    } else {
+      successMsg = `✅ Đã cập nhật Cột ${res.assigneeCol} (dòng ${res.rowNumber}) trên Sheet "${res.sheetTitle}": ${res.specialist}`;
+    }
+    setModalSpecialistMsg(successMsg, "success");
+    showToast(successMsg, "success");
+  } catch (err) {
+    const msg = (err && err.message) ? err.message : String(err);
+    setModalSpecialistMsg("❌ " + msg, "error");
+    showToast(msg, "error");
+    if (err && err.status === 401) refreshWebGoogleOAuthStatus();
+  } finally {
+    modalSpecialistSaving = false;
+    if (saveBtn) saveBtn.disabled = false;
+    if (clearBtn) clearBtn.disabled = false;
+    syncModalSpecialistEditorControls();
+  }
+}
+
+function updateAssignmentStatusBadge(meta) {
+  const badge = document.getElementById("settings-assign-status-badge");
+  if (!badge) return;
+  if (!meta) {
+    badge.textContent = `Mặc định: Sheet "${HSMC.ASSIGNMENT_SHEET_NAME}"`;
+    return;
+  }
+  if (!meta.sheetName) {
+    badge.textContent = "Đã tắt đối chiếu phân công";
+    return;
+  }
+  if (meta.found) {
+    badge.textContent = `✅ Đã khớp ${fmtNum(meta.matchedDossiers)} hồ sơ · ${fmtNum(meta.specialistCount)} chuyên viên (Cột ${meta.detectedCols ? meta.detectedCols.codeCol : "B"}→${meta.detectedCols ? meta.detectedCols.assigneeCol : "C"})`;
+  } else {
+    badge.textContent = `ℹ️ Chưa tìm thấy tab "${meta.sheetName}"`;
+  }
 }
 
 function renderColumnMappingForm(mapping, headers) {
@@ -1103,7 +2402,7 @@ function renderColumnMappingForm(mapping, headers) {
 
   const colOptions = [];
   letters.forEach((colLetter, idx) => {
-    let headerName = headers && headers[idx] ? ` (${headers[idx]})` : "";
+    const headerName = headers && headers[idx] ? ` (${headers[idx]})` : "";
     colOptions.push({ letter: colLetter, label: `${colLetter}${headerName}` });
   });
 
@@ -1118,6 +2417,7 @@ function renderColumnMappingForm(mapping, headers) {
     const select = document.createElement("select");
     select.className = "col-mapping-select";
     select.dataset.field = f.key;
+    select.addEventListener("change", () => { columnMappingDirty = true; });
 
     const currentLetter = (mapping[f.key] || f.defaultCol).toUpperCase();
 
@@ -1144,6 +2444,21 @@ function renderStepTrackingForm(enabled, steps, headers) {
   renderStepsTable(steps, headers);
 }
 
+function readStepsFromTable() {
+  const result = [];
+  document.querySelectorAll("#steps-tbody tr").forEach((r, idx) => {
+    const input = r.querySelector(".step-input-text");
+    const selects = r.querySelectorAll(".step-select-col");
+    result.push({
+      id: r.dataset.stepId || ("step_" + (idx + 1)),
+      name: input ? input.value.trim() : "",
+      dateCol: selects[0] ? selects[0].value : "",
+      deadlineCol: selects[1] ? selects[1].value : ""
+    });
+  });
+  return result;
+}
+
 function renderStepsTable(steps, headers) {
   const tbody = document.getElementById("steps-tbody");
   if (!tbody) return;
@@ -1153,17 +2468,23 @@ function renderStepsTable(steps, headers) {
   for (let i = 0; i < 26; i++) letters.push(String.fromCharCode(65 + i));
   for (let i = 0; i < 26; i++) letters.push("A" + String.fromCharCode(65 + i));
 
+  const formatColOption = (l) => {
+    if (!l) return "-- Không có --";
+    const colIndex = HSMC.colLetterToIndex(l);
+    const hName = headers && colIndex >= 0 && headers[colIndex] ? ` (${headers[colIndex]})` : "";
+    return `${l}${hName}`;
+  };
+
   steps.forEach((st, idx) => {
     const tr = document.createElement("tr");
+    tr.dataset.stepId = st.id || ("step_" + (idx + 1));
 
-    // STT
     const tdIdx = document.createElement("td");
     tdIdx.style.textAlign = "center";
     tdIdx.style.fontWeight = "700";
     tdIdx.textContent = String(idx + 1);
     tr.appendChild(tdIdx);
 
-    // Tên bước
     const tdName = document.createElement("td");
     const inputName = document.createElement("input");
     inputName.type = "text";
@@ -1173,35 +2494,32 @@ function renderStepsTable(steps, headers) {
     tdName.appendChild(inputName);
     tr.appendChild(tdName);
 
-    // Cột Ngày thực tế
     const tdDate = document.createElement("td");
     const selDate = document.createElement("select");
     selDate.className = "step-select-col";
     letters.forEach((l) => {
       const opt = document.createElement("option");
       opt.value = l;
-      opt.textContent = l ? `Cột ${l}` : "-- Không có --";
+      opt.textContent = formatColOption(l);
       if (l === (st.dateCol || "").toUpperCase()) opt.selected = true;
       selDate.appendChild(opt);
     });
     tdDate.appendChild(selDate);
     tr.appendChild(tdDate);
 
-    // Cột Hạn bước
     const tdDeadline = document.createElement("td");
     const selDeadline = document.createElement("select");
     selDeadline.className = "step-select-col";
     letters.forEach((l) => {
       const opt = document.createElement("option");
       opt.value = l;
-      opt.textContent = l ? `Cột ${l}` : "-- Không có --";
+      opt.textContent = formatColOption(l);
       if (l === (st.deadlineCol || "").toUpperCase()) opt.selected = true;
       selDeadline.appendChild(opt);
     });
     tdDeadline.appendChild(selDeadline);
     tr.appendChild(tdDeadline);
 
-    // Nút Xóa
     const tdDel = document.createElement("td");
     tdDel.style.textAlign = "center";
     const btnDel = document.createElement("button");
@@ -1210,8 +2528,10 @@ function renderStepsTable(steps, headers) {
     btnDel.textContent = "✕";
     btnDel.title = "Xóa bước này";
     btnDel.addEventListener("click", () => {
-      steps.splice(idx, 1);
-      renderStepsTable(steps, headers);
+      const latest = readStepsFromTable();
+      latest.splice(idx, 1);
+      stepDefinitions = latest;
+      renderStepsTable(stepDefinitions, headers);
     });
     tdDel.appendChild(btnDel);
     tr.appendChild(tdDel);
@@ -1223,14 +2543,13 @@ function renderStepsTable(steps, headers) {
 function renderCheckboxList(containerId, allItems, selectedItems, prefix) {
   const container = document.getElementById(containerId);
   container.innerHTML = "";
-  const badgeId = prefix === "field" ? "settings-field-count-badge" : "settings-status-count-badge";
+  const badgeId = prefix === "field" ? "settings-field-count-badge" : prefix === "status" ? "settings-status-count-badge" : "settings-sheet-count-badge";
 
   if (!allItems || allItems.length === 0) {
     container.innerHTML = `<div class="muted" style="padding: 10px;">Chưa có dữ liệu danh mục. Vui lòng bấm "Quét Lĩnh vực & Trạng thái".</div>`;
     updateCheckboxCountBadge(badgeId, 0, 0);
     return;
   }
-  // Danh sách chọn rỗng = theo dõi tất cả
   allItems.forEach((item) => {
     const checked = selectedItems.length === 0 || selectedItems.includes(item);
     const label = document.createElement("label");
@@ -1271,25 +2590,30 @@ function setSettingsMessage(text, type) {
   el.className = "settings-msg " + (type ? "msg-" + type : "");
 }
 
-function clampPercent(v, def) {
-  const n = parseInt(v, 10);
-  if (!n || isNaN(n)) return def;
-  return Math.min(90, Math.max(1, n));
-}
-
 // ----------------------------------------------------
 // MODAL CHI TIẾT HỒ SƠ
 // ----------------------------------------------------
-function openDetailModal(code) {
+function openDetailModal(code, autoOpenEditor) {
   const item = allDossiers.find((d) => d.maHoSo === code) || currentAlerts.find((d) => d.maHoSo === code);
   if (!item) return;
+  currentModalDossierCode = item.maHoSo || "";
+  modalSpecialistSaving = false;
   document.getElementById("modal-title").textContent = `Hồ sơ: ${item.maHoSo || ""}`;
-  const isWorking = item.calcMethod !== "Ngày tự nhiên";
+  const isWorking = item.calcMethod === "Ngày làm việc";
   const unitStr = isWorking ? "ngày làm việc" : "ngày";
-  const procTxt = item.totalDays !== null && item.totalDays !== undefined ? ` (Quy trình: ${item.totalDays} ${unitStr})` : "";
-  const remain = item.remainingDays === null || item.remainingDays === undefined
-    ? "Chưa có ngày hẹn trả"
-    : `${item.remainingDays >= 0 ? `Còn ${item.remainingDays}` : `Quá hạn ${Math.abs(item.remainingDays)}`} ngày${procTxt} · ${escapeHtml(item.calcMethod || "")}`;
+  const hasTotal = item.totalDays !== null && item.totalDays !== undefined && item.totalDays > 0;
+  const totalDisp = hasTotal
+    ? `${String(Math.round(item.totalDays * 10) / 10).replace(".", ",")} ${unitStr}`
+    : (item.totalMinutes > 0 ? HSMC.formatMinutesVN(item.totalMinutes) : "");
+  const procTxt = totalDisp ? ` (Quy trình: ${totalDisp})` : "";
+  let remain;
+  if (isFinished(item)) {
+    remain = escapeHtml(`Đã kết thúc${procTxt}`);
+  } else {
+    const dl = HSMC.formatDeadlineDisplay(item, new Date(), cachedHolidaySet);
+    const fullText = dl.text + (dl.sub ? ` ${dl.sub}` : "") + (dl.diffMs !== null && item.calcMethod ? ` · ${item.calcMethod}` : "");
+    remain = escapeHtml(fullText);
+  }
 
   let stepTimelineHtml = "";
   if (item.stepDetails && item.stepDetails.length > 0) {
@@ -1321,6 +2645,18 @@ function openDetailModal(code) {
     `;
   }
 
+  const lockReason = HSMC.getSpecialistEditLockReason(item);
+  const isLocked = !!lockReason;
+  const editPencilBtnHtml = isLocked
+    ? `<button type="button" class="btn-pencil-edit locked" disabled title="Đã khóa phân công đối với hồ sơ &quot;${escapeHtml(lockReason)}&quot;">🔒 ✏️</button>`
+    : `<button type="button" id="modal-btn-edit-specialist" class="btn-pencil-edit" title="Chỉnh sửa chuyên viên phụ trách &amp; cập nhật lên Google Sheet">✏️</button>`;
+
+  const knownSpecialists = collectRealSpecialists();
+  const currentRawSpec = item.chuyenVien ? String(item.chuyenVien).trim() : "";
+  const chipsHtml = knownSpecialists.length
+    ? knownSpecialists.map((s) => `<button type="button" class="specialist-chip ${s === currentRawSpec ? "active" : ""}" data-specialist="${escapeHtml(s)}">${escapeHtml(s)}</button>`).join("")
+    : `<span class="muted" style="font-size: 11.5px;">Chưa có chuyên viên nào trong Sheet "Phân công". Hãy nhập tên mới bên dưới.</span>`;
+
   document.getElementById("modal-content").innerHTML = `
     <div class="detail-grid">
       <div><div class="detail-label">CHỦ HỒ SƠ</div><div class="detail-value strong">${escapeHtml(item.chuHoSo || "---")}</div></div>
@@ -1331,6 +2667,34 @@ function openDetailModal(code) {
       <div><div class="detail-label">LĨNH VỰC</div><div class="detail-value">${escapeHtml(item.tenLinhVuc || "---")}</div></div>
       <div><div class="detail-label">TRẠNG THÁI HỒ SƠ</div><div>${getStatusBadge(item.trangThaiHoSo)}</div></div>
     </div>
+    <div class="detail-grid">
+      <div><div class="detail-label">TRANG TÍNH (SHEET) NGUỒN</div><div class="detail-value"><span class="badge-pill badge-total" style="font-size: 11.5px; font-weight: 600;">📑 ${escapeHtml(item.sheetName || "Nhập DL")}</span>${item.allSourceSheets && item.allSourceSheets.length > 1 ? `<span class="cell-sub" style="margin-left: 8px;">(Có ở ${item.allSourceSheets.length} sheet: ${item.allSourceSheets.map(s => escapeHtml(s)).join(', ')})</span>` : ''}</div></div>
+      <div>
+        <div class="detail-label">CHUYÊN VIÊN PHỤ TRÁCH</div>
+        <div class="detail-value specialist-row-inline">
+          <span id="modal-specialist-badge-host">${renderSpecialistBadgeHtml(item, true)}</span>
+          ${editPencilBtnHtml}
+        </div>
+      </div>
+    </div>
+    ${isLocked ? "" : `
+    <div id="modal-specialist-editor" class="specialist-editor-card" style="display: none;">
+      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+        <span style="font-size: 12px; font-weight: 700; color: #1e3a8a;">✏️ Cập nhật Chuyên viên lên Sheet "${escapeHtml(assignSheetNameConfig || HSMC.ASSIGNMENT_SHEET_NAME)}"</span>
+        <span style="font-size: 11px; color: #64748b;">Mã HS: <b>${escapeHtml(item.maHoSo || "")}</b></span>
+      </div>
+      <div id="modal-specialist-oauth-strip" class="specialist-editor-auth"></div>
+      <div style="font-size: 11.5px; font-weight: 600; color: #475569;">Chọn nhanh chuyên viên đã có:</div>
+      <div id="modal-specialist-chips" class="specialist-chips-wrap">${chipsHtml}</div>
+      <div class="specialist-editor-controls">
+        <input type="text" id="modal-specialist-input" value="${escapeHtml(currentRawSpec)}" placeholder="Chọn nhanh ở trên hoặc nhập tên chuyên viên mới..." autocomplete="off">
+        <button type="button" id="modal-btn-save-specialist" class="btn btn-primary btn-sm">${currentRawSpec ? "💾 Lưu lên Google Sheet" : "💾 Xóa trắng trên Sheet"}</button>
+        <button type="button" id="modal-btn-clear-specialist" class="btn btn-secondary btn-sm" title="Xóa trắng ô nhập để trả hồ sơ về Chưa phân công">🧹 Xóa trắng</button>
+        <button type="button" id="modal-btn-cancel-specialist" class="btn btn-secondary btn-sm">Hủy</button>
+      </div>
+      <div id="modal-specialist-msg" class="specialist-editor-msg" role="status" aria-live="polite"></div>
+    </div>
+    `}
     <div class="detail-box">
       <div class="detail-label">TIẾN ĐỘ & THỜI HẠN XỬ LÝ</div>
       <div class="detail-grid three">
@@ -1355,16 +2719,29 @@ function openDetailModal(code) {
   }
 
   openModal("detail-modal");
+  if (autoOpenEditor && !isLocked) {
+    const editor = document.getElementById("modal-specialist-editor");
+    if (editor) {
+      editor.style.display = "block";
+      setModalSpecialistMsg("", "");
+      refreshWebGoogleOAuthStatus();
+      syncModalSpecialistEditorControls();
+      const inp = document.getElementById("modal-specialist-input");
+      if (inp) { inp.focus(); inp.select(); }
+    }
+  }
 }
 
 function openModal(id) {
   const m = document.getElementById(id);
+  if (!m) return;
   m.style.display = "flex";
   const btn = m.querySelector(".modal-close");
   if (btn) btn.focus();
 }
 function closeModal(id) {
-  document.getElementById(id).style.display = "none";
+  const m = document.getElementById(id);
+  if (m) m.style.display = "none";
 }
 
 // ----------------------------------------------------
@@ -1373,14 +2750,35 @@ function closeModal(id) {
 function loadAllData(callback) {
   Storage.get([
     "currentAlerts", "allDossiers", "lastCheckTime", "lastSheetUrl", "sheetUrl", "lastCheckError", "checkInterval",
-    "columnMapping", "enableStepTracking", "stepDefinitions"
+    "columnMapping", "enableStepTracking", "stepDefinitions", "sheetHeaders", "selectedSheets",
+    "extraHolidays", "autoHolidays", "assignmentMeta",
+    "assignmentSheetName", "assignmentCodeCol", "assignmentAssigneeCol", "googleOAuthClientId"
   ], (data) => {
-    currentAlerts = (data.currentAlerts && data.currentAlerts.length) ? data.currentAlerts : (currentAlerts || []);
-    allDossiers = (data.allDossiers && data.allDossiers.length) ? data.allDossiers : (allDossiers || []);
+    lastAssignmentMeta = data.assignmentMeta || null;
+    assignSheetNameConfig = data.assignmentSheetName === undefined ? HSMC.ASSIGNMENT_SHEET_NAME : String(data.assignmentSheetName || "").trim();
+    assignCodeColConfig = data.assignmentCodeCol || HSMC.DEFAULT_ASSIGNMENT_CONFIG.codeCol;
+    assignAssigneeColConfig = data.assignmentAssigneeCol || HSMC.DEFAULT_ASSIGNMENT_CONFIG.assigneeCol;
+    googleOAuthClientId = data.googleOAuthClientId || "";
+    updateAssignmentStatusBadge(lastAssignmentMeta);
+    cachedHolidaySet = HSMC.parseHolidayList(
+      data.extraHolidays === undefined ? HSMC.DEFAULT_EXTRA_HOLIDAYS : data.extraHolidays,
+      data.autoHolidays
+    );
+    if (Array.isArray(data.selectedSheets) && data.selectedSheets.length > 0) {
+      selectedSheets = data.selectedSheets;
+    }
+    currentAlerts = data.currentAlerts || [];
+    allDossiers = data.allDossiers || [];
     lastCheckTimeIso = data.lastCheckTime || null;
-    checkIntervalMin = data.checkInterval ?? HSMC.DEFAULTS.checkInterval;
+    lastCheckErrorMsg = data.lastCheckError || null;
+    const parsedInt = parseInt(data.checkInterval, 10);
+    checkIntervalMin = !isNaN(parsedInt) && parsedInt >= 0 ? parsedInt : HSMC.DEFAULTS.checkInterval;
     sheetUrl = data.sheetUrl || data.lastSheetUrl || "";
     columnMapping = Object.assign({}, HSMC.DEFAULT_COLUMN_MAPPING, data.columnMapping || {});
+    if (Array.isArray(data.sheetHeaders) && data.sheetHeaders.length) {
+      detectedSheetHeaders = data.sheetHeaders;
+      if (sheetUrl) scannedSheetUrl = sheetUrl;
+    }
     enableStepTracking = !!data.enableStepTracking;
     stepDefinitions = Array.isArray(data.stepDefinitions) && data.stepDefinitions.length > 0
       ? data.stepDefinitions
@@ -1412,673 +2810,25 @@ function loadAllData(callback) {
     const sourceEl = document.getElementById("data-source-text");
     if (sheetUrl) {
       const id = HSMC.getSheetId(sheetUrl);
-      sourceEl.textContent = `Nguồn: Google Sheet ${id ? id.slice(0, 10) + "…" : ""} · trang 'Nhập DL' · ${IS_DESKTOP ? "Bản Desktop" : "Tiện ích trình duyệt"}`;
+      const sheetsList = Array.isArray(selectedSheets) && selectedSheets.length ? selectedSheets : [HSMC.SHEET_NAME];
+      const sheetDesc = sheetsList.length === 1
+        ? `trang '${sheetsList[0]}'`
+        : `${sheetsList.length} trang (${sheetsList.slice(0, 2).join(", ")}${sheetsList.length > 2 ? "…" : ""})`;
+      const assignSummary = lastAssignmentMeta && lastAssignmentMeta.found
+        ? ` · Phân công: ${fmtNum(lastAssignmentMeta.matchedDossiers)} HS / ${fmtNum(lastAssignmentMeta.specialistCount)} CV`
+        : "";
+      sourceEl.textContent = `Nguồn: Google Sheet ${id ? id.slice(0, 10) + "…" : ""} · ${sheetDesc}${assignSummary} · Bản Web PWA`;
+    } else {
+      sourceEl.textContent = "Nguồn: Chưa cấu hình Google Sheets";
     }
 
-    // Nếu phiên bản tính toán cũ (ví dụ trước khi sửa logic ngày làm việc), tự tính lại ngay trong RAM
-    if (allDossiers && allDossiers.length > 0 && allDossiers[0].calcVersion !== HSMC.CALC_VERSION) {
-      storageGet(["calcMethod", "extraHolidays"]).then((cfg) => {
-        const isWorking = (cfg.calcMethod || HSMC.DEFAULTS.calcMethod) !== "calendar_days";
-        const holidaySet = HSMC.parseHolidayList(cfg.extraHolidays === undefined ? HSMC.DEFAULT_EXTRA_HOLIDAYS : cfg.extraHolidays);
-        const now = new Date();
-        const recalcItem = (item) => {
-          const ds = HSMC.parseCustomDate(item.ngayTiepNhan, 8, 0, 0);
-          const de = HSMC.parseCustomDate(item.ngayHenTra, 17, 0, 0);
-          if (de) {
-            if (isWorking) {
-              item.remainingDays = HSMC.calculateWorkingDays(now, de, holidaySet);
-              if (ds) {
-                const w = HSMC.calculateWorkingDays(ds, de, holidaySet);
-                item.totalDays = w > 0 ? w : 0.5;
-              }
-            } else {
-              item.remainingDays = Math.round(((de.getTime() - now.getTime()) / 86400000) * 10) / 10;
-              if (ds) {
-                item.totalDays = Math.max(0.5, Math.round(((de.getTime() - ds.getTime()) / 86400000) * 10) / 10);
-              }
-            }
-          }
-          item.calcVersion = HSMC.CALC_VERSION;
-        };
-        allDossiers.forEach(recalcItem);
-        currentAlerts.forEach(recalcItem);
-        renderAlertsTable();
-        if (document.getElementById("view-lookup").style.display !== "none") renderLookupTable();
-      }).catch(() => {});
-    }
-
+    populateLookupDropdowns();
     renderAlertsTable();
     if (document.getElementById("view-lookup").style.display !== "none") renderLookupTable();
     if (document.getElementById("view-analytics").style.display !== "none") renderAnalytics();
     if (callback) callback();
   });
 }
-
-// ----------------------------------------------------
-// CÀI DESKTOP: tạo shortcut (bản .exe) hoặc tải file .bat (bản tiện ích)
-// ----------------------------------------------------
-function buildShortcutBat(extId) {
-  // Chỉ chứa ID tiện ích (a-p, 32 ký tự) - kiểm tra lại để không chèn ký tự lạ vào file .bat
-  const safeId = /^[a-p]{32}$/.test(extId) ? extId : "gjiencblhohdgkigdjagihhhcoinjlif";
-  const lines = [
-    "@echo off",
-    "chcp 65001 >nul",
-    "title Cai Dat Loi Tat Ung Dung Ho So Mot Cua",
-    "echo Dang tao loi tat 'Ho So Mot Cua' ra Desktop...",
-    `set "APP_URL=chrome-extension://${safeId}/alert.html"`,
-    'set "BROWSER_EXE="',
-    'if exist "%ProgramFiles%\\Google\\Chrome\\Application\\chrome.exe" set "BROWSER_EXE=%ProgramFiles%\\Google\\Chrome\\Application\\chrome.exe"',
-    'if not defined BROWSER_EXE if exist "%ProgramFiles(x86)%\\Google\\Chrome\\Application\\chrome.exe" set "BROWSER_EXE=%ProgramFiles(x86)%\\Google\\Chrome\\Application\\chrome.exe"',
-    'if not defined BROWSER_EXE if exist "%LocalAppData%\\Google\\Chrome\\Application\\chrome.exe" set "BROWSER_EXE=%LocalAppData%\\Google\\Chrome\\Application\\chrome.exe"',
-    'if not defined BROWSER_EXE if exist "%ProgramFiles(x86)%\\Microsoft\\Edge\\Application\\msedge.exe" set "BROWSER_EXE=%ProgramFiles(x86)%\\Microsoft\\Edge\\Application\\msedge.exe"',
-    'if not defined BROWSER_EXE if exist "%ProgramFiles%\\Microsoft\\Edge\\Application\\msedge.exe" set "BROWSER_EXE=%ProgramFiles%\\Microsoft\\Edge\\Application\\msedge.exe"',
-    'if not defined BROWSER_EXE (echo [LOI] Khong tim thay Chrome hoac Edge. & pause & exit /b 1)',
-    'powershell -NoProfile -ExecutionPolicy Bypass -Command "$d=[Environment]::GetFolderPath(\'Desktop\'); $ws=New-Object -ComObject WScript.Shell; $s=$ws.CreateShortcut((Join-Path $d \'Ho So Mot Cua.lnk\')); $s.TargetPath=$env:BROWSER_EXE; $s.Arguments=\'--app=\' + $env:APP_URL; $s.IconLocation=$env:BROWSER_EXE + \',0\'; $s.Save()"',
-    "echo Hoan tat! Nhap dup bieu tuong 'Ho So Mot Cua' tren Desktop de mo ung dung.",
-    "pause"
-  ];
-  return lines.join("\r\n") + "\r\n";
-}
-
-function downloadShortcutBat() {
-  const extId = IS_EXTENSION ? chrome.runtime.id : "";
-  const blob = new Blob([buildShortcutBat(extId)], { type: "application/octet-stream" });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = "Tao_Loi_Tat_Ho_So_Mot_Cua.bat";
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 2000);
-}
-
-async function createDesktopShortcut() {
-  if (!IS_DESKTOP) {
-    openModal("desktop-modal");
-    return;
-  }
-  try {
-    const res = await apiFetch("/api/create-shortcut", { method: "POST" });
-    const data = await res.json();
-    if (data && data.success) {
-      showToast(`🎉 Đã tạo lối tắt 'Hồ Sơ Một Cửa' trên Desktop: ${data.path}`, "success");
-    } else {
-      showToast("Không thể tạo lối tắt: " + ((data && data.error) || "lỗi không xác định"), "error");
-    }
-  } catch (e) {
-    showToast("Không thể tạo lối tắt tự động. Hãy chạy Cai_Dat_Ho_So_Mot_Cua.exe trong thư mục ứng dụng.", "error");
-  }
-}
-
-// ----------------------------------------------------
-// KHỞI TẠO
-// ----------------------------------------------------
-function on(id, evt, fn) {
-  const el = document.getElementById(id);
-  if (el) el.addEventListener(evt, fn);
-}
-
-document.addEventListener("DOMContentLoaded", () => {
-  document.body.classList.add(IS_DESKTOP ? "mode-desktop" : "mode-extension");
-
-  // Ẩn các câu trả lời FAQ lúc đầu
-  document.querySelectorAll(".faq-answer").forEach((a) => (a.style.display = "none"));
-
-  loadAllData(() => {
-    // Tự tải lần đầu nếu dữ liệu đã cũ (hoặc chưa có)
-    if (isDataStale()) refreshNow({ notify: true });
-  });
-  startAutoRefresh();
-
-  if (IS_EXTENSION) {
-    chrome.runtime.onMessage.addListener((msg, sender) => {
-      if (sender && sender.id === chrome.runtime.id && msg && msg.action === "REFRESH_ALERT_DATA") loadAllData();
-    });
-  }
-
-  // Tabs
-  on("tab-alerts-btn", "click", () => switchTab("alerts"));
-  on("tab-lookup-btn", "click", () => switchTab("lookup"));
-  on("tab-analytics-btn", "click", () => switchTab("analytics"));
-  on("tab-settings-btn", "click", () => switchTab("settings"));
-  on("tab-guide-btn", "click", () => switchTab("guide"));
-  on("btn-go-settings-tab", "click", () => switchTab("settings"));
-  on("btn-error-settings", "click", () => switchTab("settings"));
-  if (location.hash === "#settings") switchTab("settings");
-  else if (location.hash === "#guide") switchTab("guide");
-
-  // Nút Mã hồ sơ / Chi tiết (ủy quyền sự kiện cho mọi bảng)
-  document.querySelector(".main-content").addEventListener("click", (e) => {
-    const codeBtn = e.target.closest(".code, .btn-view-detail");
-    if (codeBtn && codeBtn.dataset.code) {
-      openDetailModal(codeBtn.dataset.code);
-      return;
-    }
-    const drill = e.target.closest("[data-drill-status]");
-    if (drill) {
-      openStatusDetailTab(drill.dataset.drillStatus, drill.dataset.drillProc, drill.dataset.drillDomain);
-    }
-  });
-  document.querySelector(".main-content").addEventListener("keydown", (e) => {
-    if ((e.key === "Enter" || e.key === " ") && e.target.matches("[data-drill-status]")) {
-      e.preventDefault();
-      e.target.click();
-    }
-  });
-
-  // Hướng dẫn
-  document.querySelectorAll(".guide-nav-btn").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const targetId = btn.getAttribute("data-guide-target");
-      document.querySelectorAll(".guide-nav-btn").forEach((b) => b.classList.toggle("active", b === btn));
-      document.querySelectorAll(".guide-section").forEach((sec) => sec.classList.toggle("active", sec.id === targetId));
-    });
-  });
-  on("guide-hero-btn-install", "click", createDesktopShortcut);
-  on("guide-hero-btn-settings", "click", () => switchTab("settings"));
-  document.querySelectorAll(".faq-question").forEach((q) => {
-    q.addEventListener("click", () => {
-      const ans = q.nextElementSibling;
-      if (!ans) return;
-      const hidden = ans.style.display === "none";
-      ans.style.display = hidden ? "block" : "none";
-      const arrow = q.querySelector("span:last-child");
-      if (arrow) arrow.textContent = hidden ? "▲" : "▼";
-    });
-  });
-
-  // Tab 1
-  on("alert-search-input", "input", (e) => {
-    alertSearch = e.target.value;
-    renderAlertsTable();
-  });
-  [["btn-filter-alert-all", "all"], ["btn-filter-alert-expired", "HẾT HẠN"], ["btn-filter-alert-near", "SẮP HẾT HẠN"]].forEach(([id, val]) => {
-    on(id, "click", (e) => {
-      alertFilter = val;
-      document.querySelectorAll("#alert-filter-group .seg-btn").forEach((b) => b.classList.toggle("active", b === e.currentTarget));
-      renderAlertsTable();
-    });
-  });
-
-  // Tab 2
-  on("lookup-search-input", "input", (e) => { lookupSearch = e.target.value; lookupPage = 1; renderLookupTable(); });
-  on("lookup-filter-field", "change", (e) => { lookupField = e.target.value; lookupPage = 1; renderLookupTable(); });
-  on("lookup-filter-status", "change", (e) => { lookupStatus = e.target.value; lookupPage = 1; renderLookupTable(); });
-  on("lookup-filter-progress", "change", (e) => { lookupProgress = e.target.value; lookupPage = 1; renderLookupTable(); });
-  on("btn-prev-page", "click", () => { lookupPage--; renderLookupTable(); });
-  on("btn-next-page", "click", () => { lookupPage++; renderLookupTable(); });
-  on("btn-reset-filters", "click", () => {
-    ["lookup-search-input", "lookup-filter-field", "lookup-filter-status", "lookup-filter-progress"].forEach((id) => (document.getElementById(id).value = ""));
-    lookupSearch = lookupField = lookupStatus = lookupProgress = "";
-    lookupPage = 1;
-    renderLookupTable();
-  });
-
-  // Tab 3
-  on("analytics-date-from", "change", (e) => { analyticsDateFrom = e.target.value; renderAnalytics(); });
-  on("analytics-date-to", "change", (e) => { analyticsDateTo = e.target.value; renderAnalytics(); });
-  on("analytics-domain-select", "change", (e) => { analyticsDomain = e.target.value; renderAnalytics(); });
-  on("analytics-btn-this-month", "click", () => {
-    const now = new Date();
-    analyticsDateFrom = formatDateToYMD(new Date(now.getFullYear(), now.getMonth(), 1));
-    analyticsDateTo = formatDateToYMD(now);
-    renderAnalytics();
-  });
-  on("analytics-btn-last-30", "click", () => {
-    const now = new Date();
-    const from = new Date(now);
-    from.setDate(from.getDate() - 29);
-    analyticsDateFrom = formatDateToYMD(from);
-    analyticsDateTo = formatDateToYMD(now);
-    renderAnalytics();
-  });
-  on("analytics-btn-all-time", "click", () => {
-    analyticsDateFrom = "";
-    analyticsDateTo = "";
-    renderAnalytics();
-  });
-
-  [["subtab-charts-btn", "charts"], ["subtab-domain-summary-btn", "domain"], ["subtab-matrix-btn", "matrix"],
-   ["subtab-procedure-detail-btn", "procedure"], ["subtab-status-detail-btn", "status-detail"]].forEach(([id, key]) => {
-    on(id, "click", () => switchAnalyticsSubtab(key));
-  });
-
-  [["bento-card-total", "all"], ["bento-card-success", "HT đúng/trước"], ["bento-card-processing", "Đang XL"],
-   ["bento-card-warning", "Sắp hết"], ["bento-card-danger", "Hết hạn"]].forEach(([id, key]) => {
-    const card = document.getElementById(id);
-    if (!card) return;
-    card.addEventListener("click", () => openStatusDetailTab(key));
-    card.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" || e.key === " ") {
-        e.preventDefault();
-        openStatusDetailTab(key);
-      }
-    });
-  });
-
-  document.querySelectorAll(".status-pill-btn").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      analyticsStatusDetailFilter = btn.getAttribute("data-status") || "all";
-      analyticsStatusDetailPage = 1;
-      renderStatusDetailTable();
-    });
-  });
-  on("status-detail-search-input", "input", (e) => { analyticsStatusDetailSearch = e.target.value.trim(); analyticsStatusDetailPage = 1; renderStatusDetailTable(); });
-  on("status-detail-filter-domain", "change", (e) => { analyticsStatusDetailDomain = e.target.value; analyticsStatusDetailPage = 1; renderStatusDetailTable(); });
-  on("status-detail-reset-btn", "click", () => {
-    analyticsStatusDetailFilter = "all";
-    analyticsStatusDetailSearch = "";
-    analyticsStatusDetailDomain = "";
-    analyticsStatusDetailPage = 1;
-    document.getElementById("status-detail-search-input").value = "";
-    document.getElementById("status-detail-filter-domain").value = "";
-    renderStatusDetailTable();
-  });
-  on("status-detail-btn-prev", "click", () => { analyticsStatusDetailPage--; renderStatusDetailTable(); });
-  on("status-detail-btn-next", "click", () => { analyticsStatusDetailPage++; renderStatusDetailTable(); });
-
-  on("matrix-btn-view-count", "click", (e) => {
-    analyticsMatrixViewMode = "count";
-    document.querySelectorAll("#matrix-view-group .seg-btn").forEach((b) => b.classList.toggle("active", b === e.currentTarget));
-    renderMatrixTable(getFilteredAnalyticsDossiers());
-  });
-  on("matrix-btn-view-percent", "click", (e) => {
-    analyticsMatrixViewMode = "percent";
-    document.querySelectorAll("#matrix-view-group .seg-btn").forEach((b) => b.classList.toggle("active", b === e.currentTarget));
-    renderMatrixTable(getFilteredAnalyticsDossiers());
-  });
-
-  // Vẽ lại biểu đồ khi đổi kích thước cửa sổ
-  let resizeTimer = null;
-  window.addEventListener("resize", () => {
-    clearTimeout(resizeTimer);
-    resizeTimer = setTimeout(() => {
-      if (analyticsActiveSubtab === "charts" && document.getElementById("view-analytics").style.display !== "none") {
-        renderCharts(getFilteredAnalyticsDossiers());
-      }
-    }, 200);
-  });
-
-  // Tab 4: Cài đặt
-  on("settings-btn-select-all-fields", "click", () => setAllCheckboxes("settings-fields-container", "settings-field-count-badge", true));
-  on("settings-btn-deselect-all-fields", "click", () => setAllCheckboxes("settings-fields-container", "settings-field-count-badge", false));
-  on("settings-btn-select-all-statuses", "click", () => setAllCheckboxes("settings-statuses-container", "settings-status-count-badge", true));
-  on("settings-btn-deselect-all-statuses", "click", () => setAllCheckboxes("settings-statuses-container", "settings-status-count-badge", false));
-  on("settings-btn-select-default-statuses", "click", () => {
-    const boxes = document.querySelectorAll("#settings-statuses-container input[type='checkbox']");
-    let n = 0;
-    boxes.forEach((cb) => {
-      cb.checked = HSMC.DEFAULT_ACTIVE_STATUSES.includes(cb.value);
-      if (cb.checked) n++;
-    });
-    updateCheckboxCountBadge("settings-status-count-badge", n, boxes.length);
-  });
-  on("settings-btn-default-holidays", "click", () => {
-    document.getElementById("settings-extra-holidays").value = HSMC.DEFAULT_EXTRA_HOLIDAYS;
-  });
-
-  // Ánh xạ cột & Quy trình từng bước
-  on("btn-auto-detect-cols", "click", async () => {
-    if (!detectedSheetHeaders || !detectedSheetHeaders.length) {
-      const url = document.getElementById("settings-sheet-url").value.trim();
-      if (HSMC.isValidSheetUrl(url)) {
-        try {
-          const rows = HSMC.parseFullCSV(await fetchSheetCsvForUi(url));
-          if (rows && rows[0]) detectedSheetHeaders = rows[0];
-        } catch (e) {}
-      }
-    }
-    if (detectedSheetHeaders && detectedSheetHeaders.length) {
-      columnMapping = HSMC.detectColumnMapping(detectedSheetHeaders);
-      renderColumnMappingForm(columnMapping, detectedSheetHeaders);
-      stepDefinitions = HSMC.detectWorkflowSteps(detectedSheetHeaders, columnMapping);
-      renderStepsTable(stepDefinitions, detectedSheetHeaders);
-      showToast("🔍 Đã tự động nhận diện các cột và bước quy trình theo tiêu đề sheet!", "success");
-    } else {
-      showToast("Vui lòng bấm 'Quét cấu trúc' trước để đọc tiêu đề cột từ Sheet.", "warning");
-    }
-  });
-
-  on("btn-reset-cols", "click", () => {
-    columnMapping = Object.assign({}, HSMC.DEFAULT_COLUMN_MAPPING);
-    renderColumnMappingForm(columnMapping, detectedSheetHeaders);
-    showToast("↺ Đã khôi phục vị trí các cột chuẩn A đến L.", "info");
-  });
-
-  on("settings-enable-step-tracking", "change", (e) => {
-    enableStepTracking = e.target.checked;
-    const panel = document.getElementById("step-tracking-panel");
-    if (panel) panel.style.display = enableStepTracking ? "block" : "none";
-  });
-
-  on("btn-default-steps", "click", () => {
-    stepDefinitions = HSMC.detectWorkflowSteps(detectedSheetHeaders, columnMapping);
-    renderStepsTable(stepDefinitions, detectedSheetHeaders);
-    showToast("↺ Đã nạp lại các bước quy trình phát hiện từ Sheet.", "info");
-  });
-
-  on("btn-add-step", "click", () => {
-    stepDefinitions.push({
-      id: "step_" + Date.now(),
-      name: `Bước ${stepDefinitions.length + 1}`,
-      dateCol: "",
-      deadlineCol: ""
-    });
-    renderStepsTable(stepDefinitions, detectedSheetHeaders);
-  });
-
-  on("settings-sheet-url", "change", (e) => {
-    const val = e.target.value.trim();
-    if (HSMC.isValidSheetUrl(val)) {
-      try { localStorage.setItem("hoSoMotCua_savedSheetUrl", val); } catch (err) {}
-      Storage.set({ sheetUrl: val, lastSheetUrl: val });
-    }
-  });
-
-  on("settings-autostart", "change", async (e) => {
-    if (!IS_DESKTOP) return;
-    const enabled = e.target.checked;
-    try {
-      const res = await apiFetch("/api/autostart", {
-        method: "POST",
-        headers: { "Content-Type": "application/json; charset=utf-8" },
-        body: JSON.stringify({ enabled })
-      });
-      const data = await res.json();
-      if (data && data.success) {
-        showToast(
-          enabled
-            ? "🚀 Đã bật tự khởi động cùng Windows khi bật/khởi động lại máy!"
-            : "ℹ️ Đã tắt tự khởi động cùng Windows.",
-          "info"
-        );
-      } else {
-        showToast("Không thể cập nhật cấu hình khởi động Windows: " + ((data && data.error) || ""), "error");
-      }
-    } catch (err) {
-      showToast("Lỗi kết nối máy chủ: " + err.message, "error");
-    }
-  });
-
-  on("settings-check-interval", "change", (e) => {
-    const val = parseInt(e.target.value, 10) || HSMC.DEFAULTS.checkInterval;
-    storageSet({ checkInterval: val });
-    if (IS_EXTENSION) chrome.runtime.sendMessage({ action: "UPDATE_ALARMS", intervalMinutes: val }, () => void chrome.runtime.lastError);
-  });
-
-  on("settings-calc-method", "change", (e) => {
-    storageSet({ calcMethod: e.target.value });
-  });
-
-  on("settings-threshold-under7", "change", (e) => {
-    storageSet({ thresholdUnder7: clampPercent(e.target.value, HSMC.DEFAULTS.thresholdUnder7) });
-  });
-
-  on("settings-threshold-over7", "change", (e) => {
-    storageSet({ thresholdOver7: clampPercent(e.target.value, HSMC.DEFAULTS.thresholdOver7) });
-  });
-
-  on("settings-extra-holidays", "change", (e) => {
-    storageSet({ extraHolidays: e.target.value.trim() });
-  });
-
-  on("settings-fetch-meta-btn", "click", async () => {
-    const url = document.getElementById("settings-sheet-url").value.trim();
-    if (!HSMC.isValidSheetUrl(url)) {
-      setSettingsMessage("❌ Link Google Sheet không hợp lệ (phải bắt đầu bằng https://docs.google.com/spreadsheets/d/...).", "error");
-      return;
-    }
-    const btn = document.getElementById("settings-fetch-meta-btn");
-    btn.disabled = true;
-    setSettingsMessage("⏳ Đang kết nối và quét dữ liệu từ Google Sheets...", "info");
-    try {
-      const rows = HSMC.parseFullCSV(await fetchSheetCsvForUi(url));
-      if (rows.length <= 1) throw new Error("Bảng tính không có dòng dữ liệu nào.");
-      detectedSheetHeaders = rows[0] || [];
-      const meta = HSMC.extractMetadata(rows, columnMapping);
-      if (!meta.fields.length && !meta.statuses.length) {
-        throw new Error("Không tìm thấy dữ liệu ở Cột Lĩnh vực hoặc Trạng thái.");
-      }
-
-      // Tự động nhận diện cột và bước quy trình thực tế từ Sheet (Phương án A)
-      columnMapping = meta.mapping;
-      stepDefinitions = meta.detectedSteps;
-
-      // Giữ nguyên lựa chọn hiện có của người dùng, hoặc mặc định tất cả lĩnh vực và các trạng thái đang xử lý
-      const prevFields = getSelectedCheckboxes("settings-fields-container");
-      const prevStatuses = getSelectedCheckboxes("settings-statuses-container");
-      const keepF = prevFields.filter((f) => meta.fields.includes(f));
-      const keepS = prevStatuses.filter((s) => meta.statuses.includes(s));
-      renderCheckboxList("settings-fields-container", meta.fields, keepF.length ? keepF : meta.fields, "field");
-      renderCheckboxList("settings-statuses-container", meta.statuses,
-        keepS.length ? keepS : meta.defaultActiveStatuses, "status");
-
-      // Cập nhật lại dropdown danh sách cột theo tiêu đề vừa quét được
-      renderColumnMappingForm(columnMapping, detectedSheetHeaders);
-      renderStepsTable(stepDefinitions, detectedSheetHeaders);
-
-      await storageSet({
-        sheetUrl: url,
-        lastSheetUrl: url,
-        availableFields: meta.fields,
-        availableStatuses: meta.statuses,
-        sheetHeaders: detectedSheetHeaders,
-        columnMapping: columnMapping,
-        stepDefinitions: stepDefinitions
-      });
-      setSettingsMessage(`✅ Quét thành công: ${meta.fields.length} lĩnh vực, ${meta.statuses.length} trạng thái (${meta.defaultActiveStatuses.length} đang xử lý), ${detectedSheetHeaders.length} cột từ ${fmtNum(meta.totalRows)} hồ sơ. Bấm "Lưu" để áp dụng.`, "success");
-    } catch (err) {
-      setSettingsMessage(`❌ Lỗi quét dữ liệu: ${err.message}`, "error");
-    } finally {
-      btn.disabled = false;
-    }
-  });
-
-  on("settings-save-btn", "click", async () => {
-    const url = document.getElementById("settings-sheet-url").value.trim();
-    if (!HSMC.isValidSheetUrl(url)) {
-      setSettingsMessage("❌ Link Google Sheet không hợp lệ. Link đúng có dạng https://docs.google.com/spreadsheets/d/.../edit", "error");
-      return;
-    }
-    const holidaysText = document.getElementById("settings-extra-holidays").value.trim();
-
-    // Thu thập Column Mapping: nếu có dropdown hiển thị thì lấy, nếu không thì tự nhận diện theo Header
-    const newMapping = {};
-    document.querySelectorAll(".col-mapping-select").forEach((sel) => {
-      const field = sel.dataset.field;
-      if (field) newMapping[field] = sel.value;
-    });
-    if (Object.keys(newMapping).length > 0) {
-      columnMapping = newMapping;
-    } else if (detectedSheetHeaders && detectedSheetHeaders.length > 0) {
-      columnMapping = HSMC.detectColumnMapping(detectedSheetHeaders);
-    }
-
-    // Thu thập Step Tracking
-    const isStepTrackingEnabled = document.getElementById("settings-enable-step-tracking").checked;
-    const newSteps = [];
-    const stepRows = document.querySelectorAll("#steps-tbody tr");
-    stepRows.forEach((r, idx) => {
-      const input = r.querySelector(".step-input-text");
-      const name = input ? input.value.trim() : "";
-      const selects = r.querySelectorAll(".step-select-col");
-      const dateCol = selects[0] ? selects[0].value : "";
-      const deadlineCol = selects[1] ? selects[1].value : "";
-      if (name) {
-        newSteps.push({ id: "step_" + (idx + 1), name, dateCol, deadlineCol });
-      }
-    });
-    enableStepTracking = isStepTrackingEnabled;
-    stepDefinitions = newSteps.length ? newSteps : HSMC.detectWorkflowSteps(detectedSheetHeaders, columnMapping);
-
-    const payload = {
-      sheetUrl: url,
-      lastSheetUrl: url,
-      thresholdUnder7: clampPercent(document.getElementById("settings-threshold-under7").value, HSMC.DEFAULTS.thresholdUnder7),
-      thresholdOver7: clampPercent(document.getElementById("settings-threshold-over7").value, HSMC.DEFAULTS.thresholdOver7),
-      calcMethod: document.getElementById("settings-calc-method").value,
-      checkInterval: parseInt(document.getElementById("settings-check-interval").value, 10) || HSMC.DEFAULTS.checkInterval,
-      selectedFields: getSelectedCheckboxes("settings-fields-container"),
-      selectedStatuses: getSelectedCheckboxes("settings-statuses-container"),
-      extraHolidays: holidaysText,
-      columnMapping: columnMapping,
-      enableStepTracking: enableStepTracking,
-      stepDefinitions: stepDefinitions,
-      sheetHeaders: detectedSheetHeaders
-    };
-    try { localStorage.setItem("hoSoMotCua_savedSheetUrl", url); } catch (err) {}
-
-    const btn = document.getElementById("settings-save-btn");
-    btn.disabled = true;
-    setSettingsMessage("⏳ Đang lưu cấu hình và cập nhật dữ liệu...", "info");
-    await storageSet(payload);
-    if (IS_DESKTOP) {
-      const chkAutostart = document.getElementById("settings-autostart");
-      if (chkAutostart) {
-        apiFetch("/api/autostart", {
-          method: "POST",
-          headers: { "Content-Type": "application/json; charset=utf-8" },
-          body: JSON.stringify({ enabled: chkAutostart.checked })
-        }).catch(() => {});
-      }
-    }
-    if (IS_EXTENSION) chrome.runtime.sendMessage({ action: "UPDATE_ALARMS", intervalMinutes: payload.checkInterval }, () => void chrome.runtime.lastError);
-    const res = await refreshNow({ notify: false });
-    btn.disabled = false;
-    if (res && res.success) {
-      setSettingsMessage(`✅ Đã lưu! Phát hiện ${fmtNum(res.count)} hồ sơ cần cảnh báo trên tổng ${fmtNum(res.total)} hồ sơ.`, "success");
-    } else {
-      setSettingsMessage(`⚠️ Đã lưu cấu hình nhưng chưa tải được dữ liệu: ${(res && res.error) || "lỗi không xác định"}`, "error");
-    }
-  });
-
-  on("settings-test-btn", "click", async () => {
-    const url = document.getElementById("settings-sheet-url").value.trim();
-    if (!HSMC.isValidSheetUrl(url)) {
-      setSettingsMessage("❌ Link Google Sheet không hợp lệ.", "error");
-      return;
-    }
-    setSettingsMessage("⏳ Đang kiểm tra kết nối tới Google Sheets...", "info");
-    try {
-      const rows = HSMC.parseFullCSV(await fetchSheetCsvForUi(url));
-      setSettingsMessage(`✅ Kết nối thành công! Đọc được ${fmtNum(Math.max(0, rows.length - 1))} dòng dữ liệu, ${rows[0] ? rows[0].length : 0} cột.`, "success");
-    } catch (err) {
-      setSettingsMessage(`❌ Lỗi kết nối: ${err.message}`, "error");
-    }
-  });
-
-  // Modal
-  document.querySelectorAll("[data-close-modal]").forEach((b) => b.addEventListener("click", () => closeModal(b.getAttribute("data-close-modal"))));
-  ["detail-modal", "desktop-modal"].forEach((id) => {
-    document.getElementById(id).addEventListener("click", (e) => {
-      if (e.target.id === id) closeModal(id);
-    });
-  });
-  document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape") ["detail-modal", "desktop-modal"].forEach(closeModal);
-  });
-  on("desktop-modal-btn-guide", "click", () => {
-    closeModal("desktop-modal");
-    switchTab("guide");
-  });
-  on("btn-download-shortcut-bat", "click", downloadShortcutBat);
-
-  // Thanh công cụ
-  on("btn-open-sheet", "click", () => {
-    if (HSMC.isValidSheetUrl(sheetUrl)) window.open(sheetUrl, "_blank", "noopener");
-    else switchTab("settings");
-  });
-  on("btn-refresh", "click", async () => {
-    const res = await refreshNow({ notify: false });
-    if (res && res.success) showToast(`Đã cập nhật: ${fmtNum(res.total)} hồ sơ, ${fmtNum(res.count)} cần cảnh báo.`, "success");
-    else if (res && res.error) showToast("Lỗi tải dữ liệu: " + res.error, "error");
-  });
-
-  // Tính năng Web: PWA & Web Notifications
-  updateWebNotificationButton();
-  on("btn-web-notify-toggle", "click", async () => {
-    if (!("Notification" in window)) {
-      showToast("Trình duyệt này không hỗ trợ thông báo Web.", "error");
-      return;
-    }
-    if (Notification.permission === "granted") {
-      showToast("Thông báo đẩy đã được bật sẵn trên trình duyệt này.", "info");
-      return;
-    }
-    const permission = await Notification.requestPermission();
-    updateWebNotificationButton();
-    if (permission === "granted") {
-      showToast("🔔 Đã bật thông báo! Ứng dụng sẽ nhắc khi có hồ sơ đến hạn.", "success");
-      sendWebNotification("Hồ Sơ Một Cửa", "Hệ thống thông báo đẩy đã sẵn sàng hoạt động!");
-    } else {
-      showToast("Bạn đã từ chối nhận thông báo trên trình duyệt.", "error");
-    }
-  });
-
-  on("btn-pwa-install", "click", async () => {
-    if (!deferredPwaPrompt) return;
-    deferredPwaPrompt.prompt();
-    const { outcome } = await deferredPwaPrompt.userChoice;
-    if (outcome === "accepted") {
-      showToast("🎉 Đang cài đặt ứng dụng Hồ Sơ Một Cửa...", "success");
-    }
-    deferredPwaPrompt = null;
-    const btn = document.getElementById("btn-pwa-install");
-    if (btn) btn.style.display = "none";
-  });
-
-  // Tính năng Web: Xuất & Nhập cấu hình JSON
-  on("btn-export-config", "click", () => {
-    const data = Storage._readAll();
-    const configOnly = {
-      sheetUrl: data.sheetUrl,
-      checkInterval: data.checkInterval,
-      calcMethod: data.calcMethod,
-      thresholdUnder7: data.thresholdUnder7,
-      thresholdOver7: data.thresholdOver7,
-      extraHolidays: data.extraHolidays,
-      selectedFields: data.selectedFields,
-      selectedStatuses: data.selectedStatuses,
-      columnMapping: data.columnMapping,
-      enableStepTracking: data.enableStepTracking,
-      stepDefinitions: data.stepDefinitions,
-      sheetHeaders: data.sheetHeaders,
-      exportedAt: new Date().toISOString()
-    };
-    const blob = new Blob([JSON.stringify(configOnly, null, 2)], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `Cau_Hinh_Ho_So_Mot_Cua_${new Date().toISOString().slice(0, 10)}.json`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 2000);
-    showToast("Đã xuất tệp cấu hình JSON thành công!", "success");
-  });
-
-  on("input-import-config", "change", (e) => {
-    const file = e.target.files && e.target.files[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = async (evt) => {
-      try {
-        const json = JSON.parse(evt.target.result);
-        if (!json || typeof json !== "object") throw new Error("Dữ liệu tệp không hợp lệ");
-        await storageSet(json);
-        loadSettingsIntoForm();
-        showToast("✅ Đã nạp cấu hình thành công! Đang đồng bộ dữ liệu...", "success");
-        refreshNow({ notify: false });
-      } catch (err) {
-        showToast("❌ Không thể nạp cấu hình: " + err.message, "error");
-      }
-    };
-    reader.readAsText(file);
-    e.target.value = "";
-  });
-});
-
 
 // ----------------------------------------------------
 // TÍNH NĂNG WEB: THÔNG BÁO WEB & PWA INSTALL
@@ -2112,6 +2862,950 @@ function updateWebNotificationButton() {
 }
 
 let deferredPwaPrompt = null;
+async function triggerPwaInstall() {
+  if (!deferredPwaPrompt) {
+    showToast("💡 Nếu trình duyệt hỗ trợ, hãy bấm biểu tượng Cài đặt trên thanh địa chỉ hoặc Menu (⋮) → Cài đặt ứng dụng.", "info");
+    return;
+  }
+  deferredPwaPrompt.prompt();
+  const { outcome } = await deferredPwaPrompt.userChoice;
+  if (outcome === "accepted") {
+    showToast("🎉 Đang cài đặt ứng dụng Hồ Sơ Một Cửa...", "success");
+  }
+  deferredPwaPrompt = null;
+  const btn = document.getElementById("btn-pwa-install");
+  if (btn) btn.style.display = "none";
+}
+
+// ----------------------------------------------------
+// KHỞI TẠO
+// ----------------------------------------------------
+function on(id, evt, fn) {
+  const el = document.getElementById(id);
+  if (el) el.addEventListener(evt, fn);
+}
+
+document.addEventListener("DOMContentLoaded", () => {
+  document.body.classList.add("mode-web");
+
+  document.querySelectorAll(".faq-answer").forEach((a) => (a.style.display = "none"));
+
+  loadAllData(() => {
+    if (isDataStale()) refreshNow({ notify: true });
+  });
+  startAutoRefresh();
+
+  // Tabs
+  on("tab-alerts-btn", "click", () => switchTab("alerts"));
+  on("tab-lookup-btn", "click", () => switchTab("lookup"));
+  on("tab-analytics-btn", "click", () => switchTab("analytics"));
+  on("tab-settings-btn", "click", () => switchTab("settings"));
+  on("tab-guide-btn", "click", () => switchTab("guide"));
+  on("btn-go-settings-tab", "click", () => switchTab("settings"));
+  on("btn-error-settings", "click", () => switchTab("settings"));
+  if (location.hash === "#settings") switchTab("settings");
+  else if (location.hash === "#guide") switchTab("guide");
+
+  // Nút Mã hồ sơ / Chi tiết / Sắp xếp cột
+  document.querySelector(".main-content").addEventListener("click", (e) => {
+    const sortTh = e.target.closest("th.sortable[data-sort-table]");
+    if (sortTh) {
+      toggleTableSort(sortTh.dataset.sortTable, sortTh.dataset.sortKey, sortTh.dataset.sortDefault);
+      return;
+    }
+    const colLBtn = e.target.closest("[data-col-l-status]");
+    if (colLBtn) {
+      const val = colLBtn.getAttribute("data-col-l-status") || "";
+      analyticsStatusDetailColL = analyticsStatusDetailColL === val ? "" : val;
+      analyticsStatusDetailPage = 1;
+      renderStatusDetailTable();
+      return;
+    }
+    const filterSpecBtn = e.target.closest("[data-filter-specialist-proc]");
+    if (filterSpecBtn) {
+      const targetSpec = filterSpecBtn.dataset.filterSpecialistProc || "";
+      analyticsSpecialistProcFilter = analyticsSpecialistProcFilter === targetSpec ? "" : targetSpec;
+      const sel = document.getElementById("specialist-proc-filter");
+      if (sel) sel.value = analyticsSpecialistProcFilter;
+      renderSpecialistProcTable(getFilteredAnalyticsDossiers());
+      const procCard = document.getElementById("specialist-proc-filter");
+      if (procCard) procCard.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      return;
+    }
+    const codeBtn = e.target.closest(".code, .btn-view-detail");
+    if (codeBtn && codeBtn.dataset.code) {
+      openDetailModal(codeBtn.dataset.code);
+      return;
+    }
+    const drill = e.target.closest("[data-drill-status]");
+    if (drill) {
+      openStatusDetailTab(
+        drill.dataset.drillStatus,
+        drill.dataset.drillProc,
+        drill.dataset.drillDomain,
+        drill.dataset.drillSpecialist || ""
+      );
+    }
+  });
+  document.querySelector(".main-content").addEventListener("keydown", (e) => {
+    if (e.key === "Enter" || e.key === " ") {
+      if (e.target.matches("th.sortable[data-sort-table]")) {
+        e.preventDefault();
+        toggleTableSort(e.target.dataset.sortTable, e.target.dataset.sortKey, e.target.dataset.sortDefault);
+      } else if (e.target.matches("[data-drill-status]")) {
+        e.preventDefault();
+        e.target.click();
+      }
+    }
+  });
+
+  // Hướng dẫn
+  document.querySelectorAll(".guide-nav-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const targetId = btn.getAttribute("data-guide-target");
+      document.querySelectorAll(".guide-nav-btn").forEach((b) => b.classList.toggle("active", b === btn));
+      document.querySelectorAll(".guide-section").forEach((sec) => sec.classList.toggle("active", sec.id === targetId));
+    });
+  });
+  on("guide-hero-btn-install", "click", triggerPwaInstall);
+  on("guide-hero-btn-settings", "click", () => switchTab("settings"));
+  document.querySelectorAll(".faq-question").forEach((q) => {
+    q.addEventListener("click", () => {
+      const ans = q.nextElementSibling;
+      if (!ans) return;
+      const hidden = ans.style.display === "none";
+      ans.style.display = hidden ? "block" : "none";
+      const arrow = q.querySelector("span:last-child");
+      if (arrow) arrow.textContent = hidden ? "▲" : "▼";
+    });
+  });
+
+  // Tab 1
+  on("alert-search-input", "input", (e) => {
+    alertSearch = e.target.value;
+    renderAlertsTable();
+  });
+  on("alert-filter-specialist", "change", (e) => {
+    alertSpecialist = e.target.value;
+    renderAlertsTable();
+  });
+  [["btn-filter-alert-all", "all"], ["btn-filter-alert-expired", "HẾT HẠN"], ["btn-filter-alert-near", "SẮP HẾT HẠN"]].forEach(([id, val]) => {
+    on(id, "click", (e) => {
+      alertFilter = val;
+      document.querySelectorAll("#alert-filter-group .seg-btn").forEach((b) => b.classList.toggle("active", b === e.currentTarget));
+      renderAlertsTable();
+    });
+  });
+
+  // Tab 2
+  on("lookup-search-input", "input", (e) => { lookupSearch = e.target.value; lookupPage = 1; renderLookupTable(); });
+  on("lookup-filter-sheet", "change", (e) => { lookupSheet = e.target.value; lookupPage = 1; renderLookupTable(); });
+  on("lookup-filter-field", "change", (e) => { lookupField = e.target.value; lookupPage = 1; renderLookupTable(); });
+  on("lookup-filter-specialist", "change", (e) => { lookupSpecialist = e.target.value; lookupPage = 1; renderLookupTable(); });
+  on("lookup-filter-status", "change", (e) => { lookupStatus = e.target.value; lookupPage = 1; renderLookupTable(); });
+  on("lookup-filter-progress", "change", (e) => { lookupProgress = e.target.value; lookupPage = 1; renderLookupTable(); });
+  on("btn-prev-page", "click", () => { lookupPage--; renderLookupTable(); });
+  on("btn-next-page", "click", () => { lookupPage++; renderLookupTable(); });
+  on("btn-reset-filters", "click", () => {
+    ["lookup-search-input", "lookup-filter-sheet", "lookup-filter-field", "lookup-filter-specialist", "lookup-filter-status", "lookup-filter-progress"].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) el.value = "";
+    });
+    lookupSearch = lookupSheet = lookupField = lookupSpecialist = lookupStatus = lookupProgress = "";
+    lookupPage = 1;
+    renderLookupTable();
+  });
+
+  // Tab 3
+  on("analytics-date-from", "change", (e) => { analyticsDateUserModified = true; analyticsDateFrom = e.target.value; renderAnalytics(); });
+  on("analytics-date-to", "change", (e) => { analyticsDateUserModified = true; analyticsDateTo = e.target.value; renderAnalytics(); });
+  on("analytics-domain-select", "change", (e) => { analyticsDomain = e.target.value; renderAnalytics(); });
+  on("analytics-specialist-select", "change", (e) => { analyticsSpecialist = e.target.value; renderAnalytics(); });
+  on("analytics-sheet-select", "change", (e) => { analyticsSheet = e.target.value; renderAnalytics(); });
+  on("specialist-only-assigned-toggle", "change", (e) => {
+    analyticsSpecialistOnlyAssigned = !!e.target.checked;
+    const filtered = getFilteredAnalyticsDossiers();
+    renderSpecialistSummaryTable(filtered);
+    renderSpecialistProcTable(filtered);
+  });
+  on("specialist-proc-filter", "change", (e) => { analyticsSpecialistProcFilter = e.target.value; renderSpecialistProcTable(getFilteredAnalyticsDossiers()); });
+  on("specialist-proc-search", "input", (e) => { analyticsSpecialistProcSearch = e.target.value; renderSpecialistProcTable(getFilteredAnalyticsDossiers()); });
+  on("specialist-proc-reset-btn", "click", () => {
+    analyticsSpecialistProcFilter = "";
+    analyticsSpecialistProcSearch = "";
+    const sel = document.getElementById("specialist-proc-filter");
+    const inp = document.getElementById("specialist-proc-search");
+    if (sel) sel.value = "";
+    if (inp) inp.value = "";
+    renderSpecialistProcTable(getFilteredAnalyticsDossiers());
+  });
+  on("analytics-btn-this-month", "click", () => {
+    const now = new Date();
+    analyticsDateUserModified = true;
+    analyticsDateFrom = formatDateToYMD(new Date(now.getFullYear(), now.getMonth(), 1));
+    analyticsDateTo = formatDateToYMD(now);
+    renderAnalytics();
+  });
+  on("analytics-btn-last-30", "click", () => {
+    const now = new Date();
+    const from = new Date(now);
+    from.setDate(from.getDate() - 29);
+    analyticsDateUserModified = true;
+    analyticsDateFrom = formatDateToYMD(from);
+    analyticsDateTo = formatDateToYMD(now);
+    renderAnalytics();
+  });
+  on("analytics-btn-all-time", "click", () => {
+    analyticsDateUserModified = true;
+    analyticsDateFrom = "";
+    analyticsDateTo = "";
+    renderAnalytics();
+  });
+  on("analytics-btn-export-excel", "click", exportAnalyticsExcel);
+  on("status-detail-export-btn", "click", exportStatusDetailExcel);
+
+  [["subtab-charts-btn", "charts"], ["subtab-domain-summary-btn", "domain"], ["subtab-matrix-btn", "matrix"],
+   ["subtab-procedure-detail-btn", "procedure"], ["subtab-specialist-btn", "specialist"], ["subtab-status-detail-btn", "status-detail"]].forEach(([id, key]) => {
+    on(id, "click", () => switchAnalyticsSubtab(key));
+  });
+
+  [["bento-card-total", "all"], ["bento-card-success", "HT đúng/trước"], ["bento-card-processing", "Đang XL"],
+   ["bento-card-warning", "Sắp hết"], ["bento-card-danger", "Hết hạn"]].forEach(([id, key]) => {
+    const card = document.getElementById(id);
+    if (!card) return;
+    card.addEventListener("click", () => openStatusDetailTab(key));
+    card.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        openStatusDetailTab(key);
+      }
+    });
+  });
+
+  document.querySelectorAll(".status-pill-btn[data-status]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      analyticsStatusDetailFilter = btn.getAttribute("data-status") || "all";
+      analyticsStatusDetailPage = 1;
+      renderStatusDetailTable();
+    });
+  });
+  on("status-detail-search-input", "input", (e) => { analyticsStatusDetailSearch = e.target.value.trim(); analyticsStatusDetailPage = 1; renderStatusDetailTable(); });
+  on("status-detail-filter-domain", "change", (e) => { analyticsStatusDetailDomain = e.target.value; analyticsStatusDetailPage = 1; renderStatusDetailTable(); });
+  on("status-detail-filter-specialist", "change", (e) => { analyticsStatusDetailSpecialist = e.target.value; analyticsStatusDetailPage = 1; renderStatusDetailTable(); });
+  on("status-detail-reset-btn", "click", () => {
+    analyticsStatusDetailFilter = "all";
+    analyticsStatusDetailColL = "";
+    analyticsStatusDetailSearch = "";
+    analyticsStatusDetailDomain = "";
+    analyticsStatusDetailSpecialist = "";
+    analyticsStatusDetailPage = 1;
+    document.getElementById("status-detail-search-input").value = "";
+    document.getElementById("status-detail-filter-domain").value = "";
+    const specEl = document.getElementById("status-detail-filter-specialist");
+    if (specEl) specEl.value = "";
+    renderStatusDetailTable();
+  });
+  on("status-detail-btn-prev", "click", () => { analyticsStatusDetailPage--; renderStatusDetailTable(); });
+  on("status-detail-btn-next", "click", () => { analyticsStatusDetailPage++; renderStatusDetailTable(); });
+
+  on("matrix-btn-view-count", "click", (e) => {
+    analyticsMatrixViewMode = "count";
+    document.querySelectorAll("#matrix-view-group .seg-btn").forEach((b) => b.classList.toggle("active", b === e.currentTarget));
+    renderMatrixTable(getFilteredAnalyticsDossiers());
+  });
+  on("matrix-btn-view-percent", "click", (e) => {
+    analyticsMatrixViewMode = "percent";
+    document.querySelectorAll("#matrix-view-group .seg-btn").forEach((b) => b.classList.toggle("active", b === e.currentTarget));
+    renderMatrixTable(getFilteredAnalyticsDossiers());
+  });
+
+  let resizeTimer = null;
+  window.addEventListener("resize", () => {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(() => {
+      if (analyticsActiveSubtab === "charts" && document.getElementById("view-analytics").style.display !== "none") {
+        renderCharts(getFilteredAnalyticsDossiers());
+      }
+    }, 200);
+  });
+
+  // Tab 4: Cài đặt
+  on("settings-btn-select-all-sheets", "click", () => setAllCheckboxes("settings-sheets-container", "settings-sheet-count-badge", true));
+  on("settings-btn-deselect-all-sheets", "click", () => setAllCheckboxes("settings-sheets-container", "settings-sheet-count-badge", false));
+  on("settings-btn-select-default-sheet", "click", () => {
+    const boxes = document.querySelectorAll("#settings-sheets-container input[type='checkbox']");
+    let n = 0;
+    boxes.forEach((cb) => {
+      cb.checked = cb.value === HSMC.SHEET_NAME;
+      if (cb.checked) n++;
+    });
+    updateCheckboxCountBadge("settings-sheet-count-badge", n, boxes.length);
+  });
+  on("settings-btn-select-all-fields", "click", () => setAllCheckboxes("settings-fields-container", "settings-field-count-badge", true));
+  on("settings-btn-deselect-all-fields", "click", () => setAllCheckboxes("settings-fields-container", "settings-field-count-badge", false));
+  on("settings-btn-select-all-statuses", "click", () => setAllCheckboxes("settings-statuses-container", "settings-status-count-badge", true));
+  on("settings-btn-deselect-all-statuses", "click", () => setAllCheckboxes("settings-statuses-container", "settings-status-count-badge", false));
+  on("settings-btn-select-default-statuses", "click", () => {
+    const boxes = document.querySelectorAll("#settings-statuses-container input[type='checkbox']");
+    let n = 0;
+    boxes.forEach((cb) => {
+      cb.checked = HSMC.isMonitoredStatusByDefault(cb.value);
+      if (cb.checked) n++;
+    });
+    updateCheckboxCountBadge("settings-status-count-badge", n, boxes.length);
+  });
+  on("settings-btn-default-holidays", "click", () => {
+    document.getElementById("settings-extra-holidays").value = HSMC.DEFAULT_EXTRA_HOLIDAYS;
+    storageSet({ extraHolidays: HSMC.DEFAULT_EXTRA_HOLIDAYS });
+    showToast("📅 Đã nạp lịch nghỉ lễ 2026 mặc định.", "info");
+  });
+  on("settings-btn-clear-holidays", "click", () => {
+    const txt = document.getElementById("settings-extra-holidays");
+    if (txt) txt.value = "";
+    storageSet({ extraHolidays: "" });
+    showToast("🧹 Đã xóa danh sách ngày điều chỉnh thủ công.", "info");
+  });
+  on("settings-btn-fetch-online-holidays", "click", () => {
+    handleFetchOnlineHolidays(true);
+  });
+
+  // Ánh xạ cột & Quy trình từng bước
+  on("btn-auto-detect-cols", "click", async () => {
+    const btn = document.getElementById("btn-auto-detect-cols");
+    if (btn) btn.disabled = true;
+    try {
+      if (!detectedSheetHeaders || !detectedSheetHeaders.length) {
+        const url = document.getElementById("settings-sheet-url").value.trim();
+        if (HSMC.isValidSheetUrl(url)) {
+          try {
+            const rows = HSMC.parseFullCSV(await fetchSheetCsvForUi(url));
+            if (rows && rows[0]) detectedSheetHeaders = rows[0];
+          } catch (e) {}
+        }
+      }
+      if (detectedSheetHeaders && detectedSheetHeaders.length) {
+        columnMapping = HSMC.detectColumnMapping(detectedSheetHeaders);
+        columnMappingDirty = false;
+        scannedSheetUrl = document.getElementById("settings-sheet-url").value.trim();
+        renderColumnMappingForm(columnMapping, detectedSheetHeaders);
+        stepDefinitions = HSMC.detectWorkflowSteps(detectedSheetHeaders, columnMapping);
+        renderStepsTable(stepDefinitions, detectedSheetHeaders);
+        showToast("🔍 Đã tự động nhận diện các cột và bước quy trình theo tiêu đề sheet!", "success");
+      } else {
+        showToast("Vui lòng bấm 'Quét Lĩnh vực & Trạng thái' trước để đọc tiêu đề cột từ Sheet.", "warning");
+      }
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  });
+
+  on("btn-reset-cols", "click", () => {
+    columnMapping = Object.assign({}, HSMC.DEFAULT_COLUMN_MAPPING);
+    columnMappingDirty = true;
+    renderColumnMappingForm(columnMapping, detectedSheetHeaders);
+    showToast("↺ Đã khôi phục vị trí các cột chuẩn A đến L.", "info");
+  });
+
+  on("settings-enable-step-tracking", "change", (e) => {
+    enableStepTracking = e.target.checked;
+    const panel = document.getElementById("step-tracking-panel");
+    if (panel) panel.style.display = enableStepTracking ? "block" : "none";
+  });
+
+  on("btn-default-steps", "click", () => {
+    stepDefinitions = HSMC.detectWorkflowSteps(detectedSheetHeaders, columnMapping);
+    renderStepsTable(stepDefinitions, detectedSheetHeaders);
+    showToast("↺ Đã nạp lại các bước quy trình phát hiện từ Sheet.", "info");
+  });
+
+  on("btn-add-step", "click", () => {
+    const currentSteps = readStepsFromTable();
+    if (currentSteps.length || document.querySelectorAll("#steps-tbody tr").length) {
+      stepDefinitions = currentSteps;
+    }
+    stepDefinitions.push({
+      id: "step_" + Date.now(),
+      name: `Bước ${stepDefinitions.length + 1}`,
+      dateCol: "",
+      deadlineCol: ""
+    });
+    renderStepsTable(stepDefinitions, detectedSheetHeaders);
+  });
+
+  on("settings-sheet-url", "change", (e) => {
+    const val = e.target.value.trim();
+    if (val !== sheetUrl) columnMappingDirty = false;
+    if (HSMC.isValidSheetUrl(val)) {
+      try { localStorage.setItem("hoSoMotCua_savedSheetUrl", val); } catch (err) {}
+      Storage.set({ sheetUrl: val, lastSheetUrl: val });
+    }
+  });
+
+  on("settings-check-interval", "change", (e) => {
+    const parsed = parseInt(e.target.value, 10);
+    const val = !isNaN(parsed) && parsed >= 0 ? parsed : HSMC.DEFAULTS.checkInterval;
+    checkIntervalMin = val;
+    storageSet({ checkInterval: val });
+  });
+
+  on("settings-calc-method", "change", (e) => {
+    storageSet({ calcMethod: e.target.value, ruleVersion: HSMC.CALC_VERSION });
+    updateWarnRuleUnitHint();
+  });
+
+  on("settings-warn-percent-mid", "change", (e) => {
+    storageSet({
+      warnPercentMid: HSMC.readWarnPercent(e.target.value, HSMC.DEFAULTS.warnPercentMid),
+      ruleVersion: HSMC.CALC_VERSION
+    });
+    setSettingsMessage('ℹ️ Đã ghi nhận ngưỡng % cảnh báo. Bấm "Lưu & áp dụng ngay" để tính lại danh sách cảnh báo.', "info");
+  });
+
+  on("settings-warn-percent-long", "change", (e) => {
+    storageSet({
+      warnPercentLong: HSMC.readWarnPercent(e.target.value, HSMC.DEFAULTS.warnPercentLong),
+      ruleVersion: HSMC.CALC_VERSION
+    });
+    setSettingsMessage('ℹ️ Đã ghi nhận ngưỡng % cảnh báo. Bấm "Lưu & áp dụng ngay" để tính lại danh sách cảnh báo.', "info");
+  });
+
+  on("settings-extra-holidays", "change", (e) => {
+    storageSet({ extraHolidays: e.target.value.trim() });
+  });
+  on("settings-assign-sheet", "change", (e) => {
+    assignSheetNameConfig = e.target.value.trim();
+    storageSet({ assignmentSheetName: assignSheetNameConfig });
+  });
+  on("settings-assign-code-col", "change", (e) => {
+    const v = e.target.value.trim().toUpperCase() || HSMC.DEFAULT_ASSIGNMENT_CONFIG.codeCol;
+    e.target.value = v;
+    assignCodeColConfig = v;
+    storageSet({ assignmentCodeCol: v });
+  });
+  on("settings-assign-person-col", "change", (e) => {
+    const v = e.target.value.trim().toUpperCase() || HSMC.DEFAULT_ASSIGNMENT_CONFIG.assigneeCol;
+    e.target.value = v;
+    assignAssigneeColConfig = v;
+    storageSet({ assignmentAssigneeCol: v });
+  });
+  on("settings-google-client-id", "change", (e) => {
+    googleOAuthClientId = e.target.value.trim();
+    storageSet({ googleOAuthClientId });
+    renderModalOAuthStrip();
+  });
+  on("settings-btn-copy-redirect", "click", async () => {
+    const codeEl = document.getElementById("settings-oauth-redirect-uri");
+    const uri = codeEl ? codeEl.textContent.trim() : "";
+    if (!uri) return;
+    try {
+      await navigator.clipboard.writeText(uri);
+      showToast("📋 Đã sao chép Redirect URI: " + uri, "success");
+    } catch (e) {
+      showToast("Hãy chọn và sao chép thủ công: " + uri, "info");
+    }
+  });
+  on("settings-btn-google-signin", "click", () => startWebGoogleOAuthSignIn("settings"));
+  on("settings-btn-google-logout", "click", () => logoutWebGoogleOAuth());
+  on("settings-btn-google-test", "click", async () => {
+    const url = (document.getElementById("settings-sheet-url").value || sheetUrl || "").trim();
+    const assignTab = (document.getElementById("settings-assign-sheet").value || assignSheetNameConfig || HSMC.ASSIGNMENT_SHEET_NAME).trim();
+    if (!HSMC.isValidSheetUrl(url)) {
+      setSettingsOAuthMsg("❌ Vui lòng nhập đường link Google Sheet hợp lệ ở mục 1 trước.", "error");
+      return;
+    }
+    const btn = document.getElementById("settings-btn-google-test");
+    if (btn) btn.disabled = true;
+    setSettingsOAuthMsg("⏳ Đang kiểm tra kết nối Google Sheets API v4...", "info");
+    try {
+      const info = await HSMC.checkAssignmentSheetAccess({ sheetUrl: url, assignSheetName: assignTab }, callWebGoogleSheetsApi);
+      if (info.assignmentTabFound) {
+        setSettingsOAuthMsg(`✅ Kết nối thành công (${info.email || "Google"})! Bảng tính "${info.spreadsheetTitle}" có tab "${info.assignmentTabTitle}" (${fmtNum(info.rowCount)} dòng).`, "success");
+      } else {
+        setSettingsOAuthMsg(`⚠️ Đọc được bảng tính "${info.spreadsheetTitle}" nhưng chưa thấy tab "${assignTab}".`, "error");
+      }
+    } catch (err) {
+      setSettingsOAuthMsg("❌ " + (err && err.message ? err.message : err), "error");
+      if (err && err.status === 401) refreshWebGoogleOAuthStatus();
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  });
+
+  on("settings-fetch-meta-btn", "click", async () => {
+    const url = document.getElementById("settings-sheet-url").value.trim();
+    if (!HSMC.isValidSheetUrl(url)) {
+      setSettingsMessage("❌ Link Google Sheet không hợp lệ (phải bắt đầu bằng https://docs.google.com/spreadsheets/d/...).", "error");
+      return;
+    }
+    const btn = document.getElementById("settings-fetch-meta-btn");
+    btn.disabled = true;
+    setSettingsMessage("⏳ Đang quét danh sách Sheet, Cấu trúc cột & Trạng thái...", "info");
+    try {
+      // 1. Quét danh sách các Sheet trong bảng tính
+      let scannedSheets = [];
+      try {
+        scannedSheets = await HSMC.fetchSheetNames(url, webFetchText);
+      } catch (e) {
+        console.warn("Không quét được sheet names tự động:", e);
+      }
+
+      const assignSheetInput = document.getElementById("settings-assign-sheet");
+      const assignSheetName = assignSheetInput ? assignSheetInput.value.trim() : HSMC.ASSIGNMENT_SHEET_NAME;
+      const customInput = document.getElementById("settings-custom-sheets");
+      const manualSheets = customInput ? customInput.value.split(/[,;\n]+/).map((s) => s.trim()).filter(Boolean) : [];
+      const combinedSheets = Array.from(new Set([HSMC.SHEET_NAME].concat(scannedSheets).concat(manualSheets)))
+        .filter((s) => s && !HSMC.isAssignmentSheetName(s, assignSheetName));
+      availableSheets = combinedSheets;
+
+      const prevSelectedSheets = getSelectedCheckboxes("settings-sheets-container");
+      let activeSheets = prevSelectedSheets.length > 0
+        ? prevSelectedSheets.filter((s) => combinedSheets.includes(s))
+        : [HSMC.SHEET_NAME];
+      if (activeSheets.length === 0) activeSheets = [HSMC.SHEET_NAME];
+      selectedSheets = activeSheets;
+
+      renderCheckboxList("settings-sheets-container", combinedSheets, selectedSheets, "sheet");
+
+      // 2. Tải CSV từ các sheet được chọn để trích xuất metadata
+      const sheetsData = await HSMC.fetchMultipleSheetsCSV(url, selectedSheets, webFetchText);
+      if (!sheetsData || sheetsData.length === 0) throw new Error("Không thể đọc dữ liệu từ các trang tính đã chọn.");
+
+      // 2b. Kiểm tra Sheet Phân công nếu có
+      let scannedAssignMsg = "";
+      if (assignSheetName) {
+        try {
+          const assignData = await HSMC.fetchAssignmentSheetCSV(url, assignSheetName, webFetchText);
+          if (assignData && assignData.rows && assignData.rows.length > 0) {
+            const assignCodeEl = document.getElementById("settings-assign-code-col");
+            const assignPersonEl = document.getElementById("settings-assign-person-col");
+            const parsedAssign = HSMC.parseAssignmentMap(assignData.rows, {
+              codeCol: assignCodeEl ? assignCodeEl.value.trim() : "B",
+              assigneeCol: assignPersonEl ? assignPersonEl.value.trim() : "C"
+            });
+            updateAssignmentStatusBadge({
+              sheetName: assignData.sheetName,
+              found: true,
+              uniqueCodes: parsedAssign.uniqueCodes,
+              matchedDossiers: parsedAssign.uniqueCodes,
+              specialistCount: parsedAssign.specialists.length,
+              detectedCols: parsedAssign.detectedCols
+            });
+            scannedAssignMsg = ` · Sheet "${assignData.sheetName}": ${fmtNum(parsedAssign.uniqueCodes)} mã hồ sơ / ${fmtNum(parsedAssign.specialists.length)} chuyên viên`;
+          }
+        } catch (e) {}
+      }
+
+      detectedSheetHeaders = (sheetsData[0] && sheetsData[0].rows && sheetsData[0].rows[0]) || [];
+      const meta = HSMC.extractMultiSheetMetadata(sheetsData);
+      if (!meta.fields.length && !meta.statuses.length) {
+        throw new Error("Không tìm thấy dữ liệu ở Cột Lĩnh vực hoặc Trạng thái.");
+      }
+
+      columnMapping = meta.mapping;
+      columnMappingDirty = false;
+      scannedSheetUrl = url;
+      stepDefinitions = meta.detectedSteps;
+
+      const prevFields = getSelectedCheckboxes("settings-fields-container");
+      const prevStatuses = getSelectedCheckboxes("settings-statuses-container");
+      const keepF = prevFields.filter((f) => meta.fields.includes(f));
+      const keepS = prevStatuses.filter((s) => meta.statuses.includes(s));
+      renderCheckboxList("settings-fields-container", meta.fields, keepF.length ? keepF : meta.fields, "field");
+      renderCheckboxList("settings-statuses-container", meta.statuses,
+        keepS.length ? keepS : meta.defaultActiveStatuses, "status");
+
+      renderColumnMappingForm(columnMapping, detectedSheetHeaders);
+      renderStepsTable(stepDefinitions, detectedSheetHeaders);
+
+      await storageSet({
+        sheetUrl: url,
+        lastSheetUrl: url,
+        availableSheets: combinedSheets,
+        selectedSheets: selectedSheets,
+        availableFields: meta.fields,
+        availableStatuses: meta.statuses,
+        sheetHeaders: detectedSheetHeaders,
+        columnMapping: columnMapping,
+        stepDefinitions: stepDefinitions
+      });
+      setSettingsMessage(`✅ Quét thành công: ${combinedSheets.length} trang tính (${selectedSheets.length} đang chọn), ${meta.fields.length} lĩnh vực, ${meta.statuses.length} trạng thái (${meta.defaultActiveStatuses.length} đang xử lý) từ ${fmtNum(meta.totalRows)} hồ sơ${scannedAssignMsg}. Bấm "Lưu" để áp dụng.`, "success");
+    } catch (err) {
+      setSettingsMessage(`❌ Lỗi quét dữ liệu: ${err.message}`, "error");
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  on("settings-save-btn", "click", async () => {
+    const url = document.getElementById("settings-sheet-url").value.trim();
+    if (!HSMC.isValidSheetUrl(url)) {
+      setSettingsMessage("❌ Link Google Sheet không hợp lệ. Link đúng có dạng https://docs.google.com/spreadsheets/d/.../edit", "error");
+      return;
+    }
+    const holidaysText = document.getElementById("settings-extra-holidays").value.trim();
+
+    const newMapping = {};
+    document.querySelectorAll(".col-mapping-select").forEach((sel) => {
+      const field = sel.dataset.field;
+      if (field) newMapping[field] = sel.value;
+    });
+    const isNewUrl = url !== sheetUrl;
+    const needsFreshDetect = isNewUrl && !columnMappingDirty && scannedSheetUrl !== url;
+    let savedMapping = null;
+    if (needsFreshDetect) {
+      savedMapping = null;
+    } else if (Object.keys(newMapping).length > 0) {
+      columnMapping = newMapping;
+      savedMapping = newMapping;
+    } else if (detectedSheetHeaders && detectedSheetHeaders.length > 0) {
+      columnMapping = HSMC.detectColumnMapping(detectedSheetHeaders);
+      savedMapping = columnMapping;
+    }
+
+    const assignSheetEl = document.getElementById("settings-assign-sheet");
+    const assignCodeEl = document.getElementById("settings-assign-code-col");
+    const assignPersonEl = document.getElementById("settings-assign-person-col");
+    const assignSheetVal = assignSheetEl ? assignSheetEl.value.trim() : HSMC.ASSIGNMENT_SHEET_NAME;
+    const assignCodeVal = (assignCodeEl && assignCodeEl.value.trim().toUpperCase()) || HSMC.DEFAULT_ASSIGNMENT_CONFIG.codeCol;
+    const assignPersonVal = (assignPersonEl && assignPersonEl.value.trim().toUpperCase()) || HSMC.DEFAULT_ASSIGNMENT_CONFIG.assigneeCol;
+
+    // Thu thập danh sách Sheet (tự động loại Sheet Phân công để không quét nhầm làm hồ sơ)
+    const customInput = document.getElementById("settings-custom-sheets");
+    const manualSheets = customInput ? customInput.value.split(/[,;\n]+/).map((s) => s.trim()).filter(Boolean) : [];
+    let chosenSheets = getSelectedCheckboxes("settings-sheets-container");
+    if (manualSheets.length > 0) {
+      chosenSheets = Array.from(new Set(chosenSheets.concat(manualSheets)));
+    }
+    chosenSheets = chosenSheets.filter((s) => s && !HSMC.isAssignmentSheetName(s, assignSheetVal));
+    if (chosenSheets.length === 0) chosenSheets = [HSMC.SHEET_NAME];
+    selectedSheets = chosenSheets;
+
+    const isStepTrackingEnabled = document.getElementById("settings-enable-step-tracking").checked;
+    const newSteps = readStepsFromTable().filter((s) => s.name);
+    enableStepTracking = isStepTrackingEnabled;
+    stepDefinitions = newSteps.length ? newSteps : HSMC.detectWorkflowSteps(detectedSheetHeaders, columnMapping);
+
+    const parsedInterval = parseInt(document.getElementById("settings-check-interval").value, 10);
+    const intervalVal = !isNaN(parsedInterval) && parsedInterval >= 0 ? parsedInterval : HSMC.DEFAULTS.checkInterval;
+
+    const payload = {
+      sheetUrl: url,
+      lastSheetUrl: url,
+      warnPercentMid: HSMC.readWarnPercent(document.getElementById("settings-warn-percent-mid").value, HSMC.DEFAULTS.warnPercentMid),
+      warnPercentLong: HSMC.readWarnPercent(document.getElementById("settings-warn-percent-long").value, HSMC.DEFAULTS.warnPercentLong),
+      ruleVersion: HSMC.CALC_VERSION,
+      calcMethod: document.getElementById("settings-calc-method").value,
+      checkInterval: intervalVal,
+      selectedSheets: selectedSheets,
+      customSheets: customInput ? customInput.value.trim() : "",
+      selectedFields: getSelectedCheckboxes("settings-fields-container"),
+      selectedStatuses: getSelectedCheckboxes("settings-statuses-container"),
+      extraHolidays: holidaysText,
+      autoHolidays: autoHolidays,
+      autoHolidaysSource: autoHolidaysSource,
+      columnMapping: savedMapping,
+      enableStepTracking: enableStepTracking,
+      stepDefinitions: stepDefinitions,
+      sheetHeaders: needsFreshDetect ? [] : detectedSheetHeaders,
+      assignmentSheetName: assignSheetVal,
+      assignmentCodeCol: assignCodeVal,
+      assignmentAssigneeCol: assignPersonVal,
+      googleOAuthClientId: (document.getElementById("settings-google-client-id") ? document.getElementById("settings-google-client-id").value.trim() : googleOAuthClientId)
+    };
+    assignSheetNameConfig = assignSheetVal;
+    assignCodeColConfig = assignCodeVal;
+    assignAssigneeColConfig = assignPersonVal;
+    googleOAuthClientId = payload.googleOAuthClientId;
+    try { localStorage.setItem("hoSoMotCua_savedSheetUrl", url); } catch (err) {}
+
+    const btn = document.getElementById("settings-save-btn");
+    btn.disabled = true;
+    setSettingsMessage("⏳ Đang lưu cấu hình và cập nhật dữ liệu...", "info");
+    try {
+      await storageSet(payload);
+      checkIntervalMin = payload.checkInterval;
+      sheetUrl = url;
+      columnMappingDirty = false;
+      if (isNewUrl) {
+        analyticsDateUserModified = false;
+        analyticsDateFrom = "";
+        analyticsDateTo = "";
+      }
+      const res = await refreshNow({ notify: false });
+      if (res && res.success) {
+        setSettingsMessage(`✅ Đã lưu! Phát hiện ${fmtNum(res.count)} hồ sơ cần cảnh báo trên tổng ${fmtNum(res.total)} hồ sơ.`, "success");
+      } else {
+        setSettingsMessage(`⚠️ Đã lưu cấu hình nhưng chưa tải được dữ liệu: ${(res && res.error) || "lỗi không xác định"}`, "error");
+      }
+    } catch (err) {
+      setSettingsMessage(`❌ Lỗi khi lưu cấu hình: ${err.message}`, "error");
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  on("settings-test-btn", "click", async () => {
+    const url = document.getElementById("settings-sheet-url").value.trim();
+    if (!HSMC.isValidSheetUrl(url)) {
+      setSettingsMessage("❌ Link Google Sheet không hợp lệ.", "error");
+      return;
+    }
+    const btn = document.getElementById("settings-test-btn");
+    if (btn) btn.disabled = true;
+    setSettingsMessage("⏳ Đang kiểm tra kết nối tới Google Sheets...", "info");
+    try {
+      const rows = HSMC.parseFullCSV(await fetchSheetCsvForUi(url));
+      setSettingsMessage(`✅ Kết nối thành công! Đọc được ${fmtNum(Math.max(0, rows.length - 1))} dòng dữ liệu, ${rows[0] ? rows[0].length : 0} cột.`, "success");
+    } catch (err) {
+      setSettingsMessage(`❌ Lỗi kết nối: ${err.message}`, "error");
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  });
+
+  // Sự kiện chỉnh sửa chuyên viên trực tiếp trong Modal Chi tiết
+  const modalContentEl = document.getElementById("modal-content");
+  if (modalContentEl) {
+    modalContentEl.addEventListener("click", (e) => {
+      if (e.target.closest("#modal-btn-edit-specialist")) {
+        const editor = document.getElementById("modal-specialist-editor");
+        if (!editor) return;
+        const willOpen = editor.style.display === "none";
+        editor.style.display = willOpen ? "block" : "none";
+        if (willOpen) {
+          setModalSpecialistMsg("", "");
+          refreshWebGoogleOAuthStatus();
+          syncModalSpecialistEditorControls();
+          const inp = document.getElementById("modal-specialist-input");
+          if (inp) { inp.focus(); inp.select(); }
+        }
+        return;
+      }
+      const chip = e.target.closest("#modal-specialist-chips .specialist-chip");
+      if (chip) {
+        const inp = document.getElementById("modal-specialist-input");
+        if (inp) {
+          inp.value = chip.dataset.specialist || "";
+          syncModalSpecialistEditorControls();
+          inp.focus();
+        }
+        return;
+      }
+      if (e.target.closest("#modal-btn-clear-specialist")) {
+        const inp = document.getElementById("modal-specialist-input");
+        if (inp) {
+          inp.value = "";
+          syncModalSpecialistEditorControls();
+          setModalSpecialistMsg("ℹ️ Đã xóa trắng ô nhập. Bấm '💾 Xóa trắng trên Sheet' để cập nhật lên Google Sheet.", "info");
+        }
+        return;
+      }
+      if (e.target.closest("#modal-btn-cancel-specialist")) {
+        const editor = document.getElementById("modal-specialist-editor");
+        if (editor) editor.style.display = "none";
+        return;
+      }
+      if (e.target.closest("#modal-btn-save-specialist")) {
+        handleSaveModalSpecialist();
+        return;
+      }
+      if (e.target.closest("#modal-btn-oauth-signin")) {
+        startWebGoogleOAuthSignIn("modal");
+        return;
+      }
+      if (e.target.closest("#modal-btn-goto-oauth-settings")) {
+        closeModal("detail-modal");
+        switchTab("settings");
+        setTimeout(() => {
+          const card = document.getElementById("settings-google-oauth-card");
+          if (card) card.scrollIntoView({ behavior: "smooth", block: "center" });
+          const inp = document.getElementById("settings-google-client-id");
+          if (inp) inp.focus();
+        }, 120);
+      }
+    });
+    modalContentEl.addEventListener("input", (e) => {
+      if (e.target && e.target.id === "modal-specialist-input") syncModalSpecialistEditorControls();
+    });
+    modalContentEl.addEventListener("keydown", (e) => {
+      if (e.target && e.target.id === "modal-specialist-input" && e.key === "Enter") {
+        e.preventDefault();
+        handleSaveModalSpecialist();
+      }
+    });
+  }
+  // Modal cảnh báo thiếu chuyên viên trước khi xuất Excel
+  const exportMissingHost = document.getElementById("export-missing-content");
+  if (exportMissingHost) {
+    exportMissingHost.addEventListener("click", (e) => {
+      const btn = e.target.closest(".btn-fill-missing-spec");
+      if (!btn || !btn.dataset.code) return;
+      closeModal("export-missing-specialist-modal");
+      openDetailModal(btn.dataset.code, true);
+    });
+  }
+  on("btn-export-proceed-anyway", "click", () => {
+    const fn = pendingExportAction;
+    pendingExportAction = null;
+    closeModal("export-missing-specialist-modal");
+    if (typeof fn === "function") fn();
+  });
+
+  refreshWebGoogleOAuthStatus();
+
+  // Modal
+  document.querySelectorAll("[data-close-modal]").forEach((b) => b.addEventListener("click", () => closeModal(b.getAttribute("data-close-modal"))));
+  const detailModal = document.getElementById("detail-modal");
+  ["detail-modal", "export-missing-specialist-modal"].forEach((id) => {
+    const m = document.getElementById(id);
+    if (m) m.addEventListener("click", (e) => {
+      if (e.target.id === id) closeModal(id);
+    });
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      const editor = document.getElementById("modal-specialist-editor");
+      if (detailModal && detailModal.style.display !== "none" && editor && editor.style.display !== "none") {
+        editor.style.display = "none";
+        return;
+      }
+      ["detail-modal", "export-missing-specialist-modal"].forEach(closeModal);
+    }
+  });
+
+  // Thanh công cụ
+  on("btn-open-sheet", "click", () => {
+    if (HSMC.isValidSheetUrl(sheetUrl)) window.open(sheetUrl, "_blank", "noopener");
+    else switchTab("settings");
+  });
+  on("btn-refresh", "click", async () => {
+    const res = await refreshNow({ notify: false });
+    if (res && res.success) showToast(`Đã cập nhật: ${fmtNum(res.total)} hồ sơ, ${fmtNum(res.count)} cần cảnh báo.`, "success");
+    else if (res && res.error) showToast("Lỗi tải dữ liệu: " + res.error, "error");
+  });
+
+  // Tính năng Web: PWA & Web Notifications
+  updateWebNotificationButton();
+  on("btn-web-notify-toggle", "click", async () => {
+    if (!("Notification" in window)) {
+      showToast("Trình duyệt này không hỗ trợ thông báo Web.", "error");
+      return;
+    }
+    if (Notification.permission === "granted") {
+      showToast("Thông báo đẩy đã được bật sẵn trên trình duyệt này.", "info");
+      return;
+    }
+    const permission = await Notification.requestPermission();
+    updateWebNotificationButton();
+    if (permission === "granted") {
+      showToast("🔔 Đã bật thông báo! Ứng dụng sẽ nhắc khi có hồ sơ đến hạn.", "success");
+      sendWebNotification("Hồ Sơ Một Cửa", "Hệ thống thông báo đẩy đã sẵn sàng hoạt động!");
+    } else {
+      showToast("Bạn đã từ chối nhận thông báo trên trình duyệt.", "error");
+    }
+  });
+
+  on("btn-pwa-install", "click", triggerPwaInstall);
+
+  // Tính năng Web: Xuất & Nhập cấu hình JSON
+  on("btn-export-config", "click", () => {
+    const data = Storage._readAll();
+    const rule = HSMC.resolveRuleConfig(data);
+    const configOnly = {
+      sheetUrl: data.sheetUrl || "",
+      checkInterval: data.checkInterval ?? HSMC.DEFAULTS.checkInterval,
+      calcMethod: rule.calcMethod,
+      warnPercentMid: rule.warnPercentMid,
+      warnPercentLong: rule.warnPercentLong,
+      ruleVersion: HSMC.CALC_VERSION,
+      availableSheets: Array.isArray(data.availableSheets) ? data.availableSheets : [],
+      selectedSheets: Array.isArray(data.selectedSheets) ? data.selectedSheets : [HSMC.SHEET_NAME],
+      customSheets: typeof data.customSheets === "string" ? data.customSheets : "",
+      extraHolidays: data.extraHolidays === undefined ? HSMC.DEFAULT_EXTRA_HOLIDAYS : data.extraHolidays,
+      autoHolidays: Array.isArray(data.autoHolidays) ? data.autoHolidays : [],
+      autoHolidaysSource: data.autoHolidaysSource || "",
+      selectedFields: Array.isArray(data.selectedFields) ? data.selectedFields : [],
+      selectedStatuses: Array.isArray(data.selectedStatuses) ? data.selectedStatuses : [],
+      columnMapping: data.columnMapping || null,
+      enableStepTracking: !!data.enableStepTracking,
+      stepDefinitions: Array.isArray(data.stepDefinitions) ? data.stepDefinitions : [],
+      sheetHeaders: Array.isArray(data.sheetHeaders) ? data.sheetHeaders : [],
+      assignmentSheetName: data.assignmentSheetName === undefined ? HSMC.ASSIGNMENT_SHEET_NAME : data.assignmentSheetName,
+      assignmentCodeCol: data.assignmentCodeCol || HSMC.DEFAULT_ASSIGNMENT_CONFIG.codeCol,
+      assignmentAssigneeCol: data.assignmentAssigneeCol || HSMC.DEFAULT_ASSIGNMENT_CONFIG.assigneeCol,
+      exportedAt: new Date().toISOString()
+    };
+    const blob = new Blob([JSON.stringify(configOnly, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `Cau_Hinh_Ho_So_Mot_Cua_${new Date().toISOString().slice(0, 10)}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+    showToast("Đã xuất tệp cấu hình JSON thành công!", "success");
+  });
+
+  on("input-import-config", "change", (e) => {
+    const file = e.target.files && e.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = async (evt) => {
+      try {
+        const json = JSON.parse(evt.target.result);
+        if (!json || typeof json !== "object" || Array.isArray(json)) {
+          throw new Error("Dữ liệu tệp không hợp lệ");
+        }
+        const safeConfig = {};
+        if (typeof json.sheetUrl === "string") {
+          const cleanUrl = json.sheetUrl.trim();
+          if (cleanUrl && !HSMC.isValidSheetUrl(cleanUrl)) {
+            throw new Error("Đường link Google Sheet trong tệp không hợp lệ");
+          }
+          safeConfig.sheetUrl = cleanUrl;
+          safeConfig.lastSheetUrl = cleanUrl;
+        }
+        if (json.checkInterval !== undefined) {
+          const ci = parseInt(json.checkInterval, 10);
+          if (!isNaN(ci) && ci >= 0) safeConfig.checkInterval = ci;
+        }
+        const importedRule = HSMC.resolveRuleConfig(json);
+        safeConfig.calcMethod = importedRule.calcMethod;
+        safeConfig.warnPercentMid = importedRule.warnPercentMid;
+        safeConfig.warnPercentLong = importedRule.warnPercentLong;
+        safeConfig.ruleVersion = HSMC.CALC_VERSION;
+        if (Array.isArray(json.availableSheets)) safeConfig.availableSheets = json.availableSheets.map(String);
+        if (Array.isArray(json.selectedSheets)) safeConfig.selectedSheets = json.selectedSheets.map(String);
+        if (typeof json.customSheets === "string") safeConfig.customSheets = json.customSheets;
+        if (typeof json.extraHolidays === "string") safeConfig.extraHolidays = json.extraHolidays;
+        if (Array.isArray(json.autoHolidays)) safeConfig.autoHolidays = json.autoHolidays;
+        if (typeof json.autoHolidaysSource === "string") safeConfig.autoHolidaysSource = json.autoHolidaysSource;
+        if (Array.isArray(json.selectedFields)) safeConfig.selectedFields = json.selectedFields.map(String);
+        if (Array.isArray(json.selectedStatuses)) safeConfig.selectedStatuses = json.selectedStatuses.map(String);
+        if (json.columnMapping && typeof json.columnMapping === "object" && !Array.isArray(json.columnMapping)) {
+          safeConfig.columnMapping = json.columnMapping;
+        }
+        if (typeof json.enableStepTracking === "boolean") safeConfig.enableStepTracking = json.enableStepTracking;
+        if (Array.isArray(json.stepDefinitions)) safeConfig.stepDefinitions = json.stepDefinitions;
+        if (Array.isArray(json.sheetHeaders)) safeConfig.sheetHeaders = json.sheetHeaders.map(String);
+        if (typeof json.assignmentSheetName === "string") safeConfig.assignmentSheetName = json.assignmentSheetName.trim();
+        if (typeof json.assignmentCodeCol === "string" && json.assignmentCodeCol.trim()) safeConfig.assignmentCodeCol = json.assignmentCodeCol.trim().toUpperCase();
+        if (typeof json.assignmentAssigneeCol === "string" && json.assignmentAssigneeCol.trim()) safeConfig.assignmentAssigneeCol = json.assignmentAssigneeCol.trim().toUpperCase();
+
+        await storageSet(safeConfig);
+        loadSettingsIntoForm();
+        showToast("✅ Đã nạp cấu hình thành công! Đang đồng bộ dữ liệu...", "success");
+        refreshNow({ notify: false });
+      } catch (err) {
+        showToast("❌ Không thể nạp cấu hình: " + err.message, "error");
+      }
+    };
+    reader.readAsText(file);
+    e.target.value = "";
+  });
+});
+
 window.addEventListener("beforeinstallprompt", (e) => {
   e.preventDefault();
   deferredPwaPrompt = e;

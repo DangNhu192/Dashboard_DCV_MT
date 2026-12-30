@@ -156,16 +156,80 @@
     const table = el("table", { class: "viz-table" });
     const thead = el("thead");
     const trh = el("tr");
-    t.headers.forEach((h, i) => trh.appendChild(el("th", { text: h, style: i > 0 ? "text-align:right" : "" })));
+    const state = { col: -1, dir: null };
+    const thEls = [];
+
+    const origRows = t.rows.map((r, idx) => ({
+      cells: r,
+      keys: (t.sortRows && t.sortRows[idx]) || r,
+      idx
+    }));
+
+    function cmpVal(a, b, dir) {
+      const aEmpty = a === null || a === undefined || a === "" || a === "—";
+      const bEmpty = b === null || b === undefined || b === "" || b === "—";
+      if (aEmpty && bEmpty) return 0;
+      if (aEmpty) return 1;
+      if (bEmpty) return -1;
+      let d;
+      if (typeof a === "number" && typeof b === "number") d = a - b;
+      else d = String(a).localeCompare(String(b), "vi", { numeric: true, sensitivity: "base" });
+      return dir === "desc" ? -d : d;
+    }
+
+    const tbody = el("tbody");
+    function renderBody() {
+      tbody.innerHTML = "";
+      let list = origRows.slice();
+      if (state.col >= 0 && state.dir) {
+        const c = state.col;
+        const dir = state.dir;
+        list.sort((ra, rb) => cmpVal(ra.keys[c], rb.keys[c], dir) || (ra.idx - rb.idx));
+      }
+      list.forEach((item) => {
+        const tr = el("tr");
+        item.cells.forEach((v, i) => tr.appendChild(el("td", { text: String(v), style: i > 0 ? "text-align:right;font-variant-numeric:tabular-nums" : "" })));
+        tbody.appendChild(tr);
+      });
+      thEls.forEach((th, i) => {
+        const active = i === state.col && state.dir;
+        th.classList.toggle("sort-asc", active && state.dir === "asc");
+        th.classList.toggle("sort-desc", active && state.dir === "desc");
+        th.setAttribute("aria-sort", active ? (state.dir === "asc" ? "ascending" : "descending") : "none");
+        const icon = th.querySelector(".sort-icon");
+        if (icon) icon.textContent = !active ? "⇅" : state.dir === "asc" ? "▲" : "▼";
+      });
+    }
+
+    t.headers.forEach((h, i) => {
+      const firstDir = i > 0 ? "desc" : "asc";
+      const secondDir = firstDir === "desc" ? "asc" : "desc";
+      const th = el("th", {
+        class: "sortable",
+        tabindex: "0",
+        "aria-sort": "none",
+        style: i > 0 ? "text-align:right" : ""
+      }, [
+        document.createTextNode(h + " "),
+        el("span", { class: "sort-icon", "aria-hidden": "true", text: "⇅" })
+      ]);
+      const toggle = () => {
+        if (state.col !== i) { state.col = i; state.dir = firstDir; }
+        else if (state.dir === firstDir) { state.dir = secondDir; }
+        else { state.col = -1; state.dir = null; }
+        renderBody();
+      };
+      th.addEventListener("click", toggle);
+      th.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggle(); }
+      });
+      thEls.push(th);
+      trh.appendChild(th);
+    });
     thead.appendChild(trh);
     table.appendChild(thead);
-    const tbody = el("tbody");
-    t.rows.forEach((r) => {
-      const tr = el("tr");
-      r.forEach((v, i) => tr.appendChild(el("td", { text: String(v), style: i > 0 ? "text-align:right;font-variant-numeric:tabular-nums" : "" })));
-      tbody.appendChild(tr);
-    });
     table.appendChild(tbody);
+    renderBody();
     return table;
   }
 
@@ -199,7 +263,8 @@
       wide: true,
       table: {
         headers: ["Tình trạng", "Số hồ sơ", "Tỷ lệ"],
-        rows: GROUPS.map((g) => [g.label, fmt(counts[g.key]), pct(counts[g.key], total)])
+        rows: GROUPS.map((g) => [g.label, fmt(counts[g.key]), pct(counts[g.key], total)]),
+        sortRows: GROUPS.map((g) => [g.label, counts[g.key], total ? counts[g.key] / total : 0])
       }
     });
 
@@ -305,7 +370,8 @@
       sub: "Xếp theo tổng số hồ sơ, chia theo tình trạng tiến độ",
       table: {
         headers: ["Lĩnh vực", "Tổng"].concat(GROUPS.map((g) => g.short || g.label)),
-        rows: all.map((r) => [r.label, fmt(r.total)].concat(GROUPS.map((g) => fmt(r.counts[g.key] || 0))))
+        rows: all.map((r) => [r.label, fmt(r.total)].concat(GROUPS.map((g) => fmt(r.counts[g.key] || 0)))),
+        sortRows: all.map((r) => [r.label, r.total].concat(GROUPS.map((g) => r.counts[g.key] || 0)))
       }
     });
     if (!rows.length) {
@@ -313,7 +379,62 @@
       return c;
     }
     body.appendChild(stackedRows(rows, GROUPS, {
-      onDrill: (status, r) => ctx.onDrill && ctx.onDrill(status, "", r.isOther ? "" : r.domain)
+      onDrill: (status, r) => ctx.onDrill && ctx.onDrill(status, "", r.isOther ? "" : r.domain, "")
+    }));
+    body.appendChild(legend(GROUPS));
+    return c;
+  }
+
+  function bySpecialist(dossiers, ctx) {
+    const map = {};
+    let assignedCount = 0;
+    let lockedCount = 0;
+    dossiers.forEach((d) => {
+      if (typeof HSMC !== "undefined" && HSMC.isSpecialistEditLocked && HSMC.isSpecialistEditLocked(d)) {
+        lockedCount++;
+        return;
+      }
+      const raw = (typeof HSMC !== "undefined" && HSMC.getAssignedSpecialistName)
+        ? HSMC.getAssignedSpecialistName(d)
+        : (d.chuyenVien || "").trim();
+      if (!raw) return;
+      assignedCount++;
+      if (!map[raw]) map[raw] = { label: raw, specialist: raw, total: 0, counts: {} };
+      const g = groupOf(d);
+      map[raw].counts[g] = (map[raw].counts[g] || 0) + 1;
+      map[raw].total++;
+    });
+    if (assignedCount === 0) return null;
+
+    let rows = Object.values(map).sort((a, b) => b.total - a.total || a.label.localeCompare(b.label, "vi"));
+    const all = rows.slice();
+    const TOP = 10;
+    if (rows.length > TOP + 1) {
+      const rest = rows.slice(TOP);
+      const other = { label: `Chuyên viên khác (${rest.length})`, specialist: "", total: 0, counts: {}, isOther: true };
+      rest.forEach((r) => {
+        other.total += r.total;
+        Object.keys(r.counts).forEach((k) => (other.counts[k] = (other.counts[k] || 0) + r.counts[k]));
+      });
+      rows = rows.slice(0, TOP).concat([other]);
+    }
+
+    const eligibleCount = Math.max(0, dossiers.length - lockedCount);
+    const unassigned = Math.max(0, eligibleCount - assignedCount);
+    const subParts = [`Đã phân công thực xử lý ${fmt(assignedCount)}/${fmt(eligibleCount)} hồ sơ`];
+    if (unassigned > 0) subParts.push(`Chưa phân công: ${fmt(unassigned)}`);
+    if (lockedCount > 0) subParts.push(`Đã loại ${fmt(lockedCount)} HS rút/không tiếp nhận`);
+    const { card: c, body } = card({
+      title: "Hồ sơ theo chuyên viên phụ trách",
+      sub: subParts.join(" · "),
+      table: {
+        headers: ["Chuyên viên", "Tổng"].concat(GROUPS.map((g) => g.short || g.label)),
+        rows: all.map((r) => [r.label, fmt(r.total)].concat(GROUPS.map((g) => fmt(r.counts[g.key] || 0)))),
+        sortRows: all.map((r) => [r.label, r.total].concat(GROUPS.map((g) => r.counts[g.key] || 0)))
+      }
+    });
+    body.appendChild(stackedRows(rows, GROUPS, {
+      onDrill: (status, r) => ctx.onDrill && ctx.onDrill(status, "", "", r.isOther ? "" : r.specialist)
     }));
     body.appendChild(legend(GROUPS));
     return c;
@@ -326,7 +447,7 @@
       const g = groupOf(d);
       if (g !== "overdue" && g !== "near") return;
       const k = d.tenThuTuc || "Chưa xác định thủ tục";
-      if (!map[k]) map[k] = { label: k, proc: k, total: 0, counts: {} };
+      if (!map[k]) map[k] = { label: k, proc: d.tenThuTuc || "", total: 0, counts: {} };
       map[k].counts[g] = (map[k].counts[g] || 0) + 1;
       map[k].total++;
     });
@@ -338,7 +459,8 @@
       sub: all.length > 10 ? `10/${all.length} thủ tục có nhiều hồ sơ hết hạn, sắp hết hạn nhất` : "Thủ tục có hồ sơ hết hạn hoặc sắp hết hạn",
       table: {
         headers: ["Thủ tục", "Hết hạn", "Sắp hết hạn", "Tổng"],
-        rows: all.map((r) => [r.label, fmt(r.counts.overdue || 0), fmt(r.counts.near || 0), fmt(r.total)])
+        rows: all.map((r) => [r.label, fmt(r.counts.overdue || 0), fmt(r.counts.near || 0), fmt(r.total)]),
+        sortRows: all.map((r) => [r.label, r.counts.overdue || 0, r.counts.near || 0, r.total])
       }
     });
     if (!rows.length) {
@@ -346,7 +468,7 @@
       return c;
     }
     body.appendChild(stackedRows(rows, groups, {
-      onDrill: (status, r) => ctx.onDrill && ctx.onDrill(status === "all" ? "all" : status, r.proc, "")
+      onDrill: (status, r) => ctx.onDrill && ctx.onDrill(status, r.proc, "")
     }));
     body.appendChild(legend(groups));
     return c;
@@ -441,7 +563,8 @@
       sub: "Theo ngày tiếp nhận (Cột F), bổ sung từ mã hồ sơ khi thiếu ngày",
       table: {
         headers: [mode === "month" ? "Tháng" : "Tuần", "Số hồ sơ tiếp nhận"],
-        rows: buckets.map((b) => [b.longLabel, fmt(b.total)])
+        rows: buckets.map((b) => [b.longLabel, fmt(b.total)]),
+        sortRows: buckets.map((b) => [b.start.getTime(), b.total])
       }
     });
     if (!buckets.length) {
@@ -504,7 +627,8 @@
       sub: totalDone ? `Chung toàn kỳ: ${pct(totalOn, totalDone)} (${fmt(totalOn)}/${fmt(totalDone)} hồ sơ đã giải quyết có ngày kết thúc)` : "Chưa có hồ sơ đã giải quyết có ngày kết thúc",
       table: {
         headers: [mode === "month" ? "Tháng" : "Tuần", "Đúng/trước hạn", "Trễ hạn", "Tỷ lệ đúng/trước hạn"],
-        rows: pts.map((p) => [p.b.longLabel, fmt(p.b.ontime), fmt(p.b.late), p.rate === null ? "—" : pct(p.b.ontime, p.done)])
+        rows: pts.map((p) => [p.b.longLabel, fmt(p.b.ontime), fmt(p.b.late), p.rate === null ? "—" : pct(p.b.ontime, p.done)]),
+        sortRows: pts.map((p) => [p.b.start.getTime(), p.b.ontime, p.b.late, p.rate])
       }
     });
     if (!totalDone) {
@@ -612,6 +736,8 @@
 
     grid.appendChild(statusMix(dossiers, c2));
     grid.appendChild(byDomain(dossiers, c2));
+    const specialistCard = bySpecialist(dossiers, c2);
+    if (specialistCard) grid.appendChild(specialistCard);
     grid.appendChild(urgentProcedures(dossiers, c2));
     grid.appendChild(intakeOverTime(dossiers, c2));
     grid.appendChild(onTimeRate(dossiers, c2));

@@ -74,14 +74,15 @@ web-app/
 │   └── proxy.js             # Vercel Serverless Function trung gian tải Google Sheets (vượt CORS)
 ├── public/
 │   ├── icons/               # Bộ biểu tượng ứng dụng PWA (16, 48, 128, 192, 512px)
+│   ├── index.html           # Giao diện chính ứng dụng (HTML/CSS chuẩn Bento)
+│   ├── core.js              # Thư viện tính toán ngày hạn, xử lý CSV dùng chung (v3)
+│   ├── charts.js            # Thư viện vẽ biểu đồ thống kê SVG thuần
+│   ├── app.js               # Bộ điều khiển giao diện Web, localStorage + IndexedDB, Web Notification
 │   ├── manifest.json        # Cấu hình PWA Web App Manifest
-│   └── sw.js                # Service Worker lưu cache và kích hoạt thông báo
-├── index.html               # Giao diện chính ứng dụng (HTML/CSS chuẩn Awwwards/Bento)
-├── core.js                  # Thư viện tính toán ngày hạn, xử lý CSV dùng chung
-├── charts.js                # Thư viện vẽ biểu đồ thống kê Chart.js
-├── app.js                   # Bộ điều khiển giao diện Web, localStorage, Web Notification
+│   └── sw.js                # Service Worker Network-First và kích hoạt thông báo
 ├── vercel.json              # Cấu hình định tuyến máy chủ Vercel
 ├── package.json             # Thông tin gói dự án
+├── Push_To_GitHub.bat       # Script đẩy nhanh mã nguồn lên GitHub
 ├── .gitignore               # Tệp loại trừ cho Git
 └── README.md                # Tài liệu hướng dẫn sử dụng và triển khai
 ```
@@ -91,7 +92,7 @@ web-app/
 ## 🔒 AN TOÀN & BẢO MẬT
 
 - **API Proxy**: Hàm `api/proxy.js` chỉ cho phép chuyển tiếp yêu cầu đến miền `https://docs.google.com/spreadsheets/d/`, chặn đứng hoàn toàn việc lợi dụng proxy để gọi sang các trang web khác.
-- **Dữ liệu cục bộ**: Mọi thông tin danh sách hồ sơ, tên người nộp, số điện thoại đều chỉ lưu trong `localStorage` tại trình duyệt của người dùng, không bao giờ gửi ra bất kỳ máy chủ bên thứ ba nào.
+- **Dữ liệu cục bộ**: Cấu hình lưu trong `localStorage`, danh sách hồ sơ lưu trong `IndexedDB` tại trình duyệt của người dùng, không bao giờ gửi ra máy chủ bên thứ ba nào.
 
 ---
 

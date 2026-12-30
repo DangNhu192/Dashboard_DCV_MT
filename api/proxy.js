@@ -23,15 +23,15 @@ module.exports = async (req, res) => {
     return res.status(400).send("Thiếu tham số url.");
   }
 
-  // Bảo mật: Chỉ cho phép tải từ Google Spreadsheets
+  // Bảo mật: Chỉ cho phép tải từ Google Spreadsheets, Google Calendar hoặc Nager.Date API
   try {
     const parsed = new URL(targetUrl);
-    if (
-      parsed.protocol !== "https:" ||
-      parsed.hostname !== "docs.google.com" ||
-      !parsed.pathname.startsWith("/spreadsheets/d/")
-    ) {
-      return res.status(400).send("Chỉ cho phép tải dữ liệu từ https://docs.google.com/spreadsheets/");
+    const isGSheets = parsed.protocol === "https:" && parsed.hostname === "docs.google.com" && parsed.pathname.startsWith("/spreadsheets/d/");
+    const isGCalendar = parsed.protocol === "https:" && parsed.hostname === "calendar.google.com";
+    const isNager = parsed.protocol === "https:" && parsed.hostname === "date.nager.at";
+
+    if (!isGSheets && !isGCalendar && !isNager) {
+      return res.status(400).send("Chỉ cho phép tải dữ liệu từ Google Sheets, Google Calendar hoặc Nager.Date API");
     }
   } catch (e) {
     return res.status(400).send("URL không hợp lệ: " + e.message);
@@ -45,7 +45,7 @@ module.exports = async (req, res) => {
     const fetchRes = await fetch(targetUrl, {
       signal: controller.signal,
       headers: {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) HoSoMotCuaWeb/1.1.1 (Vercel-Proxy)"
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) HoSoMotCuaWeb/1.1.3 (Vercel-Proxy)"
       }
     });
 

@@ -3,10 +3,14 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <!-- Bản Desktop thay giá trị này bằng mã bảo vệ phiên khi phục vụ trang; bản tiện ích bỏ qua -->
-  <meta name="hsmc-token" content="__HSMC_API_TOKEN__">
   <meta name="referrer" content="no-referrer">
-  <link rel="icon" type="image/png" href="icon48.png">
+  <link rel="manifest" href="/manifest.json">
+  <meta name="theme-color" content="#1e293b">
+  <link rel="apple-touch-icon" href="/icons/icon192.png">
+  <link rel="icon" type="image/png" href="/icons/icon48.png">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Hồ Sơ Một Cửa">
   <title>Hồ Sơ Một Cửa - Theo Dõi, Tra Cứu & Báo Cáo</title>
   <style>
     :root {
@@ -49,6 +53,11 @@
       --header-bg: #1e293b;
       --header-surface: #334155;
       --header-border: #475569;
+
+      --ctl-h: 32px;
+      --ctl-h-sm: 28px;
+      --ctl-h-xs: 26px;
+      --radius: 6px;
     }
 
     * {
@@ -74,10 +83,12 @@
     .top-navbar {
       background: var(--header-bg);
       color: #ffffff;
-      padding: 8px 18px;
+      padding: 8px 16px;
       display: flex;
       justify-content: space-between;
       align-items: center;
+      flex-wrap: wrap;
+      gap: 8px 16px;
       flex-shrink: 0;
       box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12);
       border-bottom: 1px solid rgba(255, 255, 255, 0.08);
@@ -87,6 +98,8 @@
       display: flex;
       align-items: center;
       gap: 12px;
+      flex: 1 1 auto;
+      min-width: 0;
     }
     .brand-icon {
       font-size: 24px;
@@ -95,24 +108,13 @@
     }
     .brand h1 {
       margin: 0;
-      font-size: 15.5px;
+      font-size: 14.5px;
       font-weight: 700;
       color: #ffffff;
       letter-spacing: 0.3px;
       display: flex;
       align-items: center;
       gap: 8px;
-    }
-    .brand-badge {
-      font-size: 10px;
-      font-weight: 700;
-      background: rgba(37, 99, 235, 0.4);
-      border: 1px solid rgba(147, 197, 253, 0.5);
-      color: #bfdbfe;
-      padding: 1px 6px;
-      border-radius: 4px;
-      text-transform: uppercase;
-      letter-spacing: 0.5px;
     }
     .brand .subtitle {
       font-size: 11px;
@@ -123,15 +125,19 @@
     /* Nav Tabs */
     .nav-tabs {
       display: flex;
-      gap: 6px;
+      flex-wrap: wrap;
+      gap: 4px;
       align-items: center;
+      order: 3;
+      width: 100%;
     }
     .tab-btn {
+      height: var(--ctl-h);
       background: var(--header-surface);
       color: #cbd5e1;
       border: 1px solid var(--header-border);
-      padding: 6px 14px;
-      border-radius: 7px;
+      padding: 0 12px;
+      border-radius: var(--radius);
       font-size: 12.5px;
       font-weight: 600;
       cursor: pointer;
@@ -139,6 +145,11 @@
       align-items: center;
       gap: 6px;
       transition: all 0.15s cubic-bezier(0.4, 0, 0.2, 1);
+    }
+    .tab-btn .badge-pill {
+      padding: 1px 7px;
+      font-size: 11px;
+      box-shadow: none;
     }
     .tab-btn:hover {
       background: #475569;
@@ -154,40 +165,20 @@
 
     .nav-actions {
       display: flex;
-      gap: 7px;
+      gap: 6px;
+      flex-wrap: wrap;
       align-items: center;
+      order: 2;
     }
-    .btn {
-      padding: 6px 12px;
-      border-radius: 6px;
-      font-size: 12px;
-      font-weight: 600;
-      border: none;
-      cursor: pointer;
-      display: inline-flex;
-      align-items: center;
-      gap: 5px;
-      transition: all 0.15s ease;
-      white-space: nowrap;
+    @media (min-width: 1560px) {
+      .nav-tabs { order: 2; width: auto; }
+      .nav-actions { order: 3; }
+    }
+    @media (max-width: 760px) {
+      .brand .subtitle { display: none; }
     }
     .btn:active {
       transform: scale(0.98);
-    }
-    .btn-sheet {
-      background: #10b981;
-      color: #ffffff;
-    }
-    .btn-sheet:hover {
-      background: #059669;
-    }
-    .btn-outline-nav {
-      background: var(--header-surface);
-      color: #f1f5f9;
-      border: 1px solid var(--header-border);
-    }
-    .btn-outline-nav:hover {
-      background: #475569;
-      border-color: #64748b;
     }
 
     /* Main Container */
@@ -274,6 +265,7 @@
     }
     .search-input-wrap input {
       width: 100%;
+      height: var(--ctl-h);
       padding: 7px 12px 7px 32px;
       border: 1px solid #cbd5e1;
       border-radius: 6px;
@@ -297,7 +289,8 @@
       font-size: 13px;
     }
     select.filter-select {
-      padding: 7px 10px;
+      height: var(--ctl-h);
+      padding: 0 10px;
       border: 1px solid #cbd5e1;
       border-radius: 6px;
       font-size: 12px;
@@ -337,6 +330,37 @@
       letter-spacing: 0.4px;
       border-bottom: 1px solid var(--border);
       white-space: nowrap;
+    }
+    th.sortable {
+      cursor: pointer;
+      user-select: none;
+      transition: background 0.12s ease, color 0.12s ease;
+    }
+    th.sortable:hover {
+      background: #eff6ff;
+      color: var(--primary);
+    }
+    th.sortable:focus-visible {
+      outline: 2px solid var(--primary);
+      outline-offset: -2px;
+    }
+    th.sortable .sort-icon {
+      display: inline-block;
+      margin-left: 4px;
+      font-size: 10px;
+      color: #94a3b8;
+      vertical-align: middle;
+      line-height: 1;
+    }
+    th.sortable.sort-asc,
+    th.sortable.sort-desc {
+      background: #eff6ff;
+      color: var(--primary);
+    }
+    th.sortable.sort-asc .sort-icon,
+    th.sortable.sort-desc .sort-icon {
+      color: var(--primary);
+      font-weight: 800;
     }
     td {
       padding: 8.5px 12px;
@@ -424,30 +448,6 @@
       background: #ffffff;
       border-top: 1px solid var(--border);
     }
-    .page-btn {
-      background: #ffffff;
-      border: 1px solid #cbd5e1;
-      padding: 5px 12px;
-      border-radius: 5px;
-      cursor: pointer;
-      font-size: 12px;
-      font-weight: 600;
-      color: #334155;
-      transition: all 0.15s ease;
-    }
-    .page-btn:disabled {
-      opacity: 0.45;
-      cursor: not-allowed;
-    }
-    .page-btn:not(:disabled):hover {
-      background: #f1f5f9;
-      border-color: #94a3b8;
-    }
-    .page-btn.active {
-      background: var(--primary);
-      color: #ffffff;
-      border-color: var(--primary);
-    }
 
     /* ============================================================
        STYLES CHO TAB THỐNG KÊ & BÁO CÁO (ANALYTICS & REPORTING)
@@ -477,7 +477,8 @@
       color: #475569;
     }
     .date-input {
-      padding: 6px 9px;
+      height: var(--ctl-h);
+      padding: 0 9px;
       border: 1px solid #cbd5e1;
       border-radius: 6px;
       font-size: 12px;
@@ -508,11 +509,17 @@
       display: flex;
       flex-direction: column;
       justify-content: space-between;
+      cursor: pointer;
+      user-select: none;
       transition: transform 0.15s ease, box-shadow 0.15s ease;
     }
     .bento-card:hover {
       transform: translateY(-1px);
       box-shadow: 0 3px 8px rgba(0,0,0,0.06);
+    }
+    .bento-card:hover .bento-title span:last-child {
+      transform: scale(1.2);
+      transition: transform 0.2s ease;
     }
     .bento-card::before {
       content: "";
@@ -542,6 +549,7 @@
       font-weight: 800;
       color: #0f172a;
       line-height: 1.1;
+      font-variant-numeric: normal;
     }
     .bento-sub {
       font-size: 11px;
@@ -630,14 +638,6 @@
       transform: translateY(-1.5px) scale(1.08);
       box-shadow: 0 3px 8px rgba(0, 0, 0, 0.12);
       text-decoration: underline;
-    }
-    .bento-card {
-      cursor: pointer;
-      user-select: none;
-    }
-    .bento-card:hover .bento-title span:last-child {
-      transform: scale(1.2);
-      transition: transform 0.2s ease;
     }
 
     /* Thanh chọn nhanh Tình trạng hồ sơ (Status Pills Bar) */
@@ -1083,16 +1083,11 @@
        HỆ THỐNG NÚT ĐỒNG BỘ (v1.1) - mọi nút dùng chung chiều cao,
        bo góc, cỡ chữ; biến thể chỉ khác màu.
        ============================================================ */
-    :root {
-      --ctl-h: 32px;
-      --ctl-h-sm: 28px;
-      --ctl-h-xs: 26px;
-      --radius: 6px;
-    }
-    .btn, .page-btn, .seg-btn {
+    .btn, .seg-btn {
       height: var(--ctl-h);
       padding: 0 14px;
       border-radius: var(--radius);
+      border: 1px solid transparent;
       font-size: 12.5px;
       font-weight: 600;
       line-height: 1;
@@ -1105,8 +1100,8 @@
       font-family: inherit;
       transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
     }
-    .btn:disabled, .page-btn:disabled, .seg-btn:disabled { opacity: 0.5; cursor: not-allowed; transform: none; }
-    .btn:focus-visible, .page-btn:focus-visible, .seg-btn:focus-visible, .tab-btn:focus-visible,
+    .btn:disabled, .seg-btn:disabled { opacity: 0.5; cursor: not-allowed; transform: none; }
+    .btn:focus-visible, .seg-btn:focus-visible, .tab-btn:focus-visible,
     .code:focus-visible, .stat-cell-clickable:focus-visible, .bento-card:focus-visible, .status-pill-btn:focus-visible,
     .viz-seg:focus-visible, .viz-hseg:focus-visible, .viz-hbar-name:focus-visible {
       outline: 2px solid var(--primary);
@@ -1118,16 +1113,16 @@
 
     .btn-primary { background: var(--primary); color: #fff; border: 1px solid var(--primary); }
     .btn-primary:hover:not(:disabled) { background: var(--primary-hover); border-color: var(--primary-hover); }
-    .btn-success, .btn-sheet { background: #059669; color: #fff; border: 1px solid #059669; }
-    .btn-success:hover:not(:disabled), .btn-sheet:hover:not(:disabled) { background: #047857; border-color: #047857; }
+    .btn-success { background: #059669; color: #fff; border: 1px solid #059669; }
+    .btn-success:hover:not(:disabled) { background: #047857; border-color: #047857; }
+    .btn-danger { background: var(--danger); color: #fff; border: 1px solid var(--danger); }
+    .btn-danger:hover:not(:disabled) { background: var(--danger-hover); border-color: var(--danger-hover); }
     .btn-secondary { background: #fff; color: #1e293b; border: 1px solid #cbd5e1; }
     .btn-secondary:hover:not(:disabled) { background: #f1f5f9; border-color: #94a3b8; }
     .btn-outline-nav { background: var(--header-surface); color: #f1f5f9; border: 1px solid var(--header-border); }
     .btn-outline-nav:hover:not(:disabled) { background: #475569; border-color: #64748b; }
     .btn-on-dark { background: rgba(255,255,255,0.12); color: #fff; border: 1px solid rgba(255,255,255,0.28); }
     .btn-on-dark:hover:not(:disabled) { background: rgba(255,255,255,0.2); }
-
-    .page-btn { background: #fff; border: 1px solid #cbd5e1; color: #334155; padding: 0 12px; }
 
     /* Nhóm nút chọn 1 trong n (bộ lọc) */
     .seg-group {
@@ -1151,40 +1146,21 @@
     .seg-btn.active { background: #1e293b; color: #fff; }
     .seg-group.compact .seg-btn { height: 22px; padding: 0 9px; font-size: 11.5px; }
 
-    .toolbar select.filter-select, .toolbar input, .analytics-toolbar .date-input, .analytics-toolbar select {
+    .toolbar input, .analytics-toolbar select {
       height: var(--ctl-h);
     }
-    .search-input-wrap input { height: var(--ctl-h); }
-    select.filter-select { padding: 0 10px; }
-    .date-input { padding: 0 9px; }
-    .toolbar { align-items: center; }
     .toolbar-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 
-    /* Thanh tiêu đề gọn, tự xuống dòng khi cửa sổ hẹp */
-    .top-navbar { flex-wrap: wrap; gap: 8px 16px; padding: 8px 16px; }
-    .brand h1 { font-size: 14.5px; }
-    .nav-tabs { flex-wrap: wrap; gap: 4px; }
-    .tab-btn { height: var(--ctl-h); padding: 0 12px; border-radius: var(--radius); font-size: 12.5px; }
-    .tab-btn .badge-pill { padding: 1px 7px; font-size: 11px; box-shadow: none; }
-    .nav-actions { gap: 6px; flex-wrap: wrap; }
-    .btn-install { background: #0284c7; border-color: #0284c7; color: #fff; }
+    .btn-install { background: #0284c7; border: 1px solid #0284c7; color: #fff; }
     .btn-install:hover:not(:disabled) { background: #0369a1; border-color: #0369a1; }
-    /* Hàng 1: thương hiệu + nút hành động; hàng 2: các tab (gộp 1 hàng khi màn hình rất rộng) */
-    .brand { flex: 1 1 auto; min-width: 0; }
-    .nav-actions { order: 2; }
-    .nav-tabs { order: 3; width: 100%; }
-    @media (min-width: 1560px) {
-      .nav-tabs { order: 2; width: auto; }
-      .nav-actions { order: 3; }
-    }
-    @media (max-width: 760px) {
-      .brand .subtitle { display: none; }
-    }
 
     /* Tiện ích chữ & ô bảng */
     .muted { color: #94a3b8; }
+    .font-semibold { font-weight: 600; }
     .text-danger { color: #b91c1c; font-weight: 700; }
     .text-warning { color: #b45309; font-weight: 700; }
+    .link-portal { text-decoration: none; font-size: 12px; opacity: 0.8; margin-left: 3px; }
+    .link-portal:hover { opacity: 1; }
     .center { text-align: center; }
     .num { text-align: right; font-weight: 700; color: #1e293b; font-variant-numeric: tabular-nums; }
     .num.total { color: var(--primary); }
@@ -1216,10 +1192,6 @@
     .empty-state .empty-icon { font-size: 32px; margin-bottom: 8px; }
     .empty-state .empty-title { font-weight: 700; color: #16a34a; font-size: 15px; }
 
-    /* Bento: con trỏ & phụ đề */
-    .bento-card { cursor: pointer; }
-    .bento-value { font-variant-numeric: normal; }
-
     /* Cài đặt */
     .settings-actions { display: flex; justify-content: flex-end; align-items: center; gap: 10px; margin-top: 6px; }
     .settings-msg { text-align: right; font-size: 12.5px; font-weight: 600; min-height: 18px; padding-bottom: 20px; }
@@ -1247,15 +1219,64 @@
     .detail-box { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 12px; margin-bottom: 12px; }
     .detail-progress { margin-top: 10px; padding-top: 8px; border-top: 1px solid #e2e8f0; display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
     .detail-note { font-size: 12px; color: #475569; background: #fff; border: 1px solid #e2e8f0; padding: 8px 10px; border-radius: 6px; white-space: pre-wrap; }
-    .mode-only-desktop { display: none; }
-    body.mode-desktop .mode-only-desktop { display: block; }
-    body.mode-desktop span.mode-only-desktop { display: inline; }
-    body.mode-desktop .mode-only-extension { display: none; }
+    .specialist-row-inline { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .btn-pencil-edit {
+      display: inline-flex; align-items: center; justify-content: center; gap: 3px;
+      height: 24px; padding: 0 7px; border-radius: 5px;
+      border: 1px solid #cbd5e1; background: #ffffff; color: #1d4ed8;
+      font-size: 12px; font-weight: 600; cursor: pointer; font-family: inherit;
+      transition: all 0.15s ease;
+    }
+    .btn-pencil-edit:hover:not(:disabled) { background: #eff6ff; border-color: #3b82f6; transform: translateY(-1px); }
+    .btn-pencil-edit:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+    .btn-pencil-edit.locked, .btn-pencil-edit:disabled {
+      background: #f1f5f9; color: #94a3b8; border-color: #e2e8f0; cursor: not-allowed; opacity: 0.85; transform: none;
+    }
+    .specialist-editor-card {
+      background: #f8fafc; border: 1px solid #bfdbfe; border-left: 4px solid var(--primary);
+      border-radius: 8px; padding: 12px; margin-bottom: 12px;
+    }
+    .specialist-editor-auth {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+      padding: 7px 10px; border-radius: 6px; background: #ffffff; border: 1px solid #e2e8f0;
+      margin-bottom: 10px; font-size: 12px; color: #334155;
+    }
+    .specialist-chips-wrap { display: flex; flex-wrap: wrap; gap: 5px; margin: 6px 0 10px; }
+    .specialist-chip {
+      padding: 3px 10px; border-radius: 14px; border: 1px solid #cbd5e1; background: #ffffff;
+      color: #334155; font-size: 11.5px; font-weight: 600; cursor: pointer; font-family: inherit;
+      transition: all 0.12s ease;
+    }
+    .specialist-chip:hover { border-color: var(--primary); color: var(--primary); background: #eff6ff; }
+    .specialist-chip.active { background: var(--primary); color: #ffffff; border-color: var(--primary); }
+    .specialist-editor-controls { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+    .specialist-editor-controls input {
+      flex: 1 1 200px; height: var(--ctl-h-sm); padding: 0 10px; border: 1px solid #cbd5e1;
+      border-radius: 6px; font-size: 12.5px; color: #0f172a; background: #ffffff;
+    }
+    .specialist-editor-controls input:focus { outline: none; border-color: var(--primary); box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12); }
+    .specialist-editor-msg { margin-top: 8px; font-size: 12px; font-weight: 600; line-height: 1.45; }
+    .specialist-editor-msg.msg-success { color: #15803d; }
+    .specialist-editor-msg.msg-error { color: #b91c1c; }
+    .specialist-editor-msg.msg-info { color: #1d4ed8; }
+    .oauth-redirect-box {
+      display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+      background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 8px 10px; margin-top: 8px;
+    }
+    .oauth-redirect-box code {
+      flex: 1; font-family: ui-monospace, Consolas, monospace; font-size: 11.5px; color: #1e40af; word-break: break-all;
+    }
+    .oauth-guide-details {
+      margin-top: 10px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 8px 12px; font-size: 12px; color: #475569;
+    }
+    .oauth-guide-details summary { cursor: pointer; font-weight: 700; color: #1e293b; user-select: none; }
+    .oauth-guide-details ol { margin: 8px 0 2px; padding-left: 18px; line-height: 1.55; }
 
     /* Toast */
     #toast-container { position: fixed; right: 16px; bottom: 16px; z-index: 2000; display: flex; flex-direction: column; gap: 8px; max-width: 420px; }
     .toast { background: #1e293b; color: #fff; padding: 10px 14px; border-radius: 8px; font-size: 12.5px; box-shadow: 0 6px 18px rgba(0,0,0,0.18); transition: opacity 0.4s ease, transform 0.4s ease; }
     .toast-success { border-left: 4px solid #22c55e; }
+    .toast-warning { border-left: 4px solid #f59e0b; }
     .toast-error { border-left: 4px solid #ef4444; }
     .toast-info { border-left: 4px solid #3b82f6; }
     .toast-hide { opacity: 0; transform: translateY(6px); }
@@ -1510,13 +1531,6 @@
       .main-content { overflow: visible; }
     }
   </style>
-  <link rel="manifest" href="/manifest.json">
-  <meta name="theme-color" content="#1e293b">
-  <link rel="apple-touch-icon" href="/icons/icon192.png">
-  <link rel="icon" type="image/png" href="/icons/icon48.png">
-  <meta name="mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <meta name="apple-mobile-web-app-title" content="Hồ Sơ Một Cửa">
 </head>
 <body>
   <!-- Thanh điều hướng trên cùng -->
@@ -1549,7 +1563,7 @@
       <button type="button" id="btn-refresh" class="btn btn-outline-nav" title="Tải lại dữ liệu từ Google Sheet ngay">🔄 Cập nhật</button>
       <button type="button" id="btn-open-sheet" class="btn btn-success" title="Mở trang tính Google Sheet">📄 Mở Sheet</button>
       <button type="button" id="btn-pwa-install" class="btn btn-install" style="display: none;" title="Cài đặt ứng dụng lên máy tính/điện thoại">📲 Cài App PWA</button>
-        <button type="button" id="btn-web-notify-toggle" class="btn btn-secondary btn-sm" title="Bật/Tắt thông báo đẩy trên trình duyệt">🔔 Bật thông báo</button>
+      <button type="button" id="btn-web-notify-toggle" class="btn btn-secondary btn-sm" title="Bật/Tắt thông báo đẩy trên trình duyệt">🔔 Bật thông báo</button>
     </div>
   </header>
 
@@ -1583,8 +1597,11 @@
       <div class="toolbar">
         <div class="search-input-wrap">
           <span class="search-icon">🔍</span>
-          <input type="text" id="alert-search-input" placeholder="Tìm nhanh trong danh sách cảnh báo (Mã hồ sơ, Tên thủ tục, Lĩnh vực)...">
+          <input type="text" id="alert-search-input" placeholder="Tìm nhanh trong danh sách cảnh báo (Mã hồ sơ, Chuyên viên, Tên thủ tục, Lĩnh vực)...">
         </div>
+        <select id="alert-filter-specialist" class="filter-select" style="min-width: 175px;" aria-label="Chuyên viên phụ trách">
+          <option value="">-- Tất cả Chuyên viên --</option>
+        </select>
         <div class="seg-group" id="alert-filter-group" role="group" aria-label="Lọc cảnh báo">
           <button type="button" class="seg-btn active" id="btn-filter-alert-all">Tất cả</button>
           <button type="button" class="seg-btn" id="btn-filter-alert-expired">🔴 Hết hạn</button>
@@ -1596,18 +1613,19 @@
         <table>
           <thead>
             <tr>
-              <th>Mã hồ sơ</th>
-              <th>Cảnh báo hạn</th>
-              <th>Trạng thái (Cột L)</th>
-              <th>Thời gian còn lại</th>
-              <th>Lĩnh vực (Cột D)</th>
-              <th>Tên thủ tục hành chính</th>
-              <th>Hẹn trả</th>
+              <th class="sortable" data-sort-table="alerts" data-sort-key="maHoSo" data-sort-default="asc" tabindex="0" aria-sort="none">Mã hồ sơ <span class="sort-icon" aria-hidden="true">⇅</span></th>
+              <th class="sortable" data-sort-table="alerts" data-sort-key="alertStatus" data-sort-default="asc" tabindex="0" aria-sort="none">Cảnh báo hạn <span class="sort-icon" aria-hidden="true">⇅</span></th>
+              <th class="sortable" data-sort-table="alerts" data-sort-key="trangThaiHoSo" data-sort-default="asc" tabindex="0" aria-sort="none">Trạng thái (Cột L) <span class="sort-icon" aria-hidden="true">⇅</span></th>
+              <th class="sortable" data-sort-table="alerts" data-sort-key="remainingDays" data-sort-default="desc" tabindex="0" aria-sort="none">Thời gian còn lại <span class="sort-icon" aria-hidden="true">⇅</span></th>
+              <th class="sortable" data-sort-table="alerts" data-sort-key="tenLinhVuc" data-sort-default="asc" tabindex="0" aria-sort="none">Lĩnh vực (Cột D) <span class="sort-icon" aria-hidden="true">⇅</span></th>
+              <th class="sortable" data-sort-table="alerts" data-sort-key="chuyenVien" data-sort-default="asc" tabindex="0" aria-sort="none">Chuyên viên <span class="sort-icon" aria-hidden="true">⇅</span></th>
+              <th class="sortable" data-sort-table="alerts" data-sort-key="tenThuTuc" data-sort-default="asc" tabindex="0" aria-sort="none">Tên thủ tục hành chính <span class="sort-icon" aria-hidden="true">⇅</span></th>
+              <th class="sortable" data-sort-table="alerts" data-sort-key="ngayHenTra" data-sort-default="asc" tabindex="0" aria-sort="none">Hẹn trả <span class="sort-icon" aria-hidden="true">⇅</span></th>
               <th>Hành động</th>
             </tr>
           </thead>
           <tbody id="alerts-tbody">
-            <!-- Render động từ alert.js -->
+            <!-- Render động từ app.js -->
           </tbody>
         </table>
         <div id="alerts-empty" class="empty-state" style="display: none;">
@@ -1623,12 +1641,22 @@
       <div class="toolbar">
         <div class="search-input-wrap">
           <span class="search-icon">🔍</span>
-          <input type="text" id="lookup-search-input" placeholder="Tra cứu theo Mã hồ sơ, Người nộp, Số điện thoại, Tên thủ tục...">
+          <input type="text" id="lookup-search-input" placeholder="Tra cứu theo Mã hồ sơ, Chuyên viên, Người nộp, SĐT, Tên thủ tục...">
         </div>
         
+        <!-- Bộ lọc Trang tính (Sheet) -->
+        <select id="lookup-filter-sheet" class="filter-select">
+          <option value="">-- Tất cả Trang tính (Sheet) --</option>
+        </select>
+
         <!-- Bộ lọc Lĩnh vực -->
         <select id="lookup-filter-field" class="filter-select">
           <option value="">-- Tất cả Lĩnh vực --</option>
+        </select>
+
+        <!-- Bộ lọc Chuyên viên -->
+        <select id="lookup-filter-specialist" class="filter-select">
+          <option value="">-- Tất cả Chuyên viên --</option>
         </select>
 
         <!-- Bộ lọc Trạng thái Cột L -->
@@ -1660,19 +1688,20 @@
           <thead>
             <tr>
               <th style="width: 50px;">STT</th>
-              <th>Mã hồ sơ</th>
-              <th>Người nộp / Điện thoại</th>
-              <th>Tên thủ tục hành chính</th>
-              <th>Lĩnh vực</th>
-              <th>Hẹn trả</th>
-              <th>Trạng thái</th>
-              <th id="th-lookup-step" style="display: none;">Bước quy trình</th>
-              <th>Tiến độ quy trình</th>
+              <th class="sortable" data-sort-table="lookup" data-sort-key="maHoSo" data-sort-default="asc" tabindex="0" aria-sort="none">Mã hồ sơ <span class="sort-icon" aria-hidden="true">⇅</span></th>
+              <th class="sortable" data-sort-table="lookup" data-sort-key="citizen" data-sort-default="asc" tabindex="0" aria-sort="none">Người nộp / Điện thoại <span class="sort-icon" aria-hidden="true">⇅</span></th>
+              <th class="sortable" data-sort-table="lookup" data-sort-key="tenThuTuc" data-sort-default="asc" tabindex="0" aria-sort="none">Tên thủ tục hành chính <span class="sort-icon" aria-hidden="true">⇅</span></th>
+              <th class="sortable" data-sort-table="lookup" data-sort-key="tenLinhVuc" data-sort-default="asc" tabindex="0" aria-sort="none">Lĩnh vực <span class="sort-icon" aria-hidden="true">⇅</span></th>
+              <th class="sortable" data-sort-table="lookup" data-sort-key="chuyenVien" data-sort-default="asc" tabindex="0" aria-sort="none">Chuyên viên <span class="sort-icon" aria-hidden="true">⇅</span></th>
+              <th class="sortable" data-sort-table="lookup" data-sort-key="ngayHenTra" data-sort-default="asc" tabindex="0" aria-sort="none">Hẹn trả <span class="sort-icon" aria-hidden="true">⇅</span></th>
+              <th class="sortable" data-sort-table="lookup" data-sort-key="trangThaiHoSo" data-sort-default="asc" tabindex="0" aria-sort="none">Trạng thái <span class="sort-icon" aria-hidden="true">⇅</span></th>
+              <th id="th-lookup-step" class="sortable" data-sort-table="lookup" data-sort-key="currentStep" data-sort-default="asc" tabindex="0" aria-sort="none" style="display: none;">Bước quy trình <span class="sort-icon" aria-hidden="true">⇅</span></th>
+              <th class="sortable" data-sort-table="lookup" data-sort-key="formulaStatus" data-sort-default="asc" tabindex="0" aria-sort="none">Tiến độ quy trình <span class="sort-icon" aria-hidden="true">⇅</span></th>
               <th>Chi tiết</th>
             </tr>
           </thead>
           <tbody id="lookup-tbody">
-            <!-- Render động từ alert.js -->
+            <!-- Render động từ app.js -->
           </tbody>
         </table>
         <div id="lookup-empty" class="empty-state" style="display: none;">
@@ -1696,14 +1725,23 @@
           <span class="filter-label">đến</span>
           <input type="date" id="analytics-date-to" class="date-input" aria-label="Đến ngày">
           <span class="filter-label" style="margin-left: 6px;">🏛️ Lĩnh vực</span>
-          <select id="analytics-domain-select" class="filter-select" style="min-width: 200px;" aria-label="Lĩnh vực">
+          <select id="analytics-domain-select" class="filter-select" style="min-width: 170px;" aria-label="Lĩnh vực">
             <option value="">-- Tất cả Lĩnh vực --</option>
+          </select>
+          <span class="filter-label" style="margin-left: 6px;">👤 Chuyên viên</span>
+          <select id="analytics-specialist-select" class="filter-select" style="min-width: 170px;" aria-label="Chuyên viên">
+            <option value="">-- Tất cả Chuyên viên --</option>
+          </select>
+          <span class="filter-label" style="margin-left: 6px;">📑 Trang tính</span>
+          <select id="analytics-sheet-select" class="filter-select" style="min-width: 160px;" aria-label="Trang tính">
+            <option value="">-- Tất cả Sheet --</option>
           </select>
         </div>
         <div class="toolbar-actions">
           <button type="button" id="analytics-btn-last-30" class="btn btn-secondary btn-sm">30 ngày qua</button>
           <button type="button" id="analytics-btn-this-month" class="btn btn-secondary btn-sm">Tháng này</button>
           <button type="button" id="analytics-btn-all-time" class="btn btn-secondary btn-sm">Toàn thời gian</button>
+          <button type="button" id="analytics-btn-export-excel" class="btn btn-success btn-sm" title="Xuất báo cáo thống kê Excel (.xlsx) 6 sheet theo đúng bộ lọc đang chọn">📊 Xuất Excel</button>
         </div>
       </div>
 
@@ -1742,6 +1780,7 @@
         <button type="button" class="analytics-subtab-btn" id="subtab-domain-summary-btn">🏛️ Theo lĩnh vực</button>
         <button type="button" class="analytics-subtab-btn" id="subtab-matrix-btn">🧮 Lĩnh vực × Tiến độ</button>
         <button type="button" class="analytics-subtab-btn" id="subtab-procedure-detail-btn">📋 Theo thủ tục</button>
+        <button type="button" class="analytics-subtab-btn" id="subtab-specialist-btn">👤 Theo chuyên viên</button>
         <button type="button" class="analytics-subtab-btn" id="subtab-status-detail-btn">📑 Danh sách chi tiết</button>
       </div>
 
@@ -1764,9 +1803,9 @@
             <thead>
               <tr>
                 <th style="width: 50px;">STT</th>
-                <th>Tên lĩnh vực</th>
-                <th style="text-align: right; width: 140px;">Số lượng hồ sơ</th>
-                <th style="width: 220px;">Tỷ lệ % cơ cấu</th>
+                <th class="sortable" data-sort-table="domain" data-sort-key="domain" data-sort-default="asc" tabindex="0" aria-sort="none">Tên lĩnh vực <span class="sort-icon" aria-hidden="true">⇅</span></th>
+                <th class="sortable" data-sort-table="domain" data-sort-key="count" data-sort-default="desc" tabindex="0" aria-sort="none" style="text-align: right; width: 140px;">Số lượng hồ sơ <span class="sort-icon" aria-hidden="true">⇅</span></th>
+                <th class="sortable" data-sort-table="domain" data-sort-key="percent" data-sort-default="desc" tabindex="0" aria-sort="none" style="width: 220px;">Tỷ lệ % cơ cấu <span class="sort-icon" aria-hidden="true">⇅</span></th>
               </tr>
             </thead>
             <tbody id="domain-summary-tbody"></tbody>
@@ -1793,15 +1832,15 @@
           <table>
             <thead>
               <tr>
-                <th>Tên lĩnh vực</th>
-                <th class="center">Hết hạn</th>
-                <th class="center">Sắp hết hạn</th>
-                <th class="center">Đang xử lý</th>
-                <th class="center">HT trước hạn</th>
-                <th class="center">HT đúng hạn</th>
-                <th class="center">HT trễ hạn</th>
-                <th class="center" title="Kết thúc không có ngày kết thúc: rút hồ sơ, không được tiếp nhận…">Kết thúc khác</th>
-                <th style="text-align: right;">Tổng số</th>
+                <th class="sortable" data-sort-table="matrix" data-sort-key="domain" data-sort-default="asc" tabindex="0" aria-sort="none">Tên lĩnh vực <span class="sort-icon" aria-hidden="true">⇅</span></th>
+                <th class="center sortable" data-sort-table="matrix" data-sort-key="Hết hạn" data-sort-default="desc" tabindex="0" aria-sort="none">Hết hạn <span class="sort-icon" aria-hidden="true">⇅</span></th>
+                <th class="center sortable" data-sort-table="matrix" data-sort-key="Sắp hết hạn" data-sort-default="desc" tabindex="0" aria-sort="none">Sắp hết hạn <span class="sort-icon" aria-hidden="true">⇅</span></th>
+                <th class="center sortable" data-sort-table="matrix" data-sort-key="Đang xử lý" data-sort-default="desc" tabindex="0" aria-sort="none">Đang xử lý <span class="sort-icon" aria-hidden="true">⇅</span></th>
+                <th class="center sortable" data-sort-table="matrix" data-sort-key="Hoàn thành trước hạn" data-sort-default="desc" tabindex="0" aria-sort="none">HT trước hạn <span class="sort-icon" aria-hidden="true">⇅</span></th>
+                <th class="center sortable" data-sort-table="matrix" data-sort-key="Hoàn thành đúng hạn" data-sort-default="desc" tabindex="0" aria-sort="none">HT đúng hạn <span class="sort-icon" aria-hidden="true">⇅</span></th>
+                <th class="center sortable" data-sort-table="matrix" data-sort-key="Hoàn thành trễ hạn" data-sort-default="desc" tabindex="0" aria-sort="none">HT trễ hạn <span class="sort-icon" aria-hidden="true">⇅</span></th>
+                <th class="center sortable" data-sort-table="matrix" data-sort-key="Hoàn thành" data-sort-default="desc" tabindex="0" aria-sort="none" title="Kết thúc không có ngày kết thúc: rút hồ sơ, không được tiếp nhận…">Kết thúc khác <span class="sort-icon" aria-hidden="true">⇅</span></th>
+                <th class="sortable" data-sort-table="matrix" data-sort-key="total" data-sort-default="desc" tabindex="0" aria-sort="none" style="text-align: right;">Tổng số <span class="sort-icon" aria-hidden="true">⇅</span></th>
               </tr>
             </thead>
             <tbody id="matrix-summary-tbody"></tbody>
@@ -1823,19 +1862,102 @@
             <thead>
               <tr>
                 <th style="width: 50px;">STT</th>
-                <th>Tên thủ tục hành chính</th>
-                <th style="text-align: right; width: 80px;">Tổng số</th>
-                <th class="center" style="width: 75px;">Hết hạn</th>
-                <th class="center" style="width: 80px;">Sắp hết</th>
-                <th class="center" style="width: 80px;">Đang XL</th>
-                <th class="center" style="width: 85px;">HT trước</th>
-                <th class="center" style="width: 85px;">HT đúng</th>
-                <th class="center" style="width: 80px;">HT trễ</th>
-                <th class="center" style="width: 90px;">KT khác</th>
+                <th class="sortable" data-sort-table="procedure" data-sort-key="proc" data-sort-default="asc" tabindex="0" aria-sort="none">Tên thủ tục hành chính <span class="sort-icon" aria-hidden="true">⇅</span></th>
+                <th class="sortable" data-sort-table="procedure" data-sort-key="total" data-sort-default="desc" tabindex="0" aria-sort="none" style="text-align: right; width: 85px;">Tổng số <span class="sort-icon" aria-hidden="true">⇅</span></th>
+                <th class="center sortable" data-sort-table="procedure" data-sort-key="overdue" data-sort-default="desc" tabindex="0" aria-sort="none" style="width: 80px;">Hết hạn <span class="sort-icon" aria-hidden="true">⇅</span></th>
+                <th class="center sortable" data-sort-table="procedure" data-sort-key="near" data-sort-default="desc" tabindex="0" aria-sort="none" style="width: 85px;">Sắp hết <span class="sort-icon" aria-hidden="true">⇅</span></th>
+                <th class="center sortable" data-sort-table="procedure" data-sort-key="processing" data-sort-default="desc" tabindex="0" aria-sort="none" style="width: 85px;">Đang XL <span class="sort-icon" aria-hidden="true">⇅</span></th>
+                <th class="center sortable" data-sort-table="procedure" data-sort-key="before" data-sort-default="desc" tabindex="0" aria-sort="none" style="width: 90px;">HT trước <span class="sort-icon" aria-hidden="true">⇅</span></th>
+                <th class="center sortable" data-sort-table="procedure" data-sort-key="ontime" data-sort-default="desc" tabindex="0" aria-sort="none" style="width: 90px;">HT đúng <span class="sort-icon" aria-hidden="true">⇅</span></th>
+                <th class="center sortable" data-sort-table="procedure" data-sort-key="late" data-sort-default="desc" tabindex="0" aria-sort="none" style="width: 85px;">HT trễ <span class="sort-icon" aria-hidden="true">⇅</span></th>
+                <th class="center sortable" data-sort-table="procedure" data-sort-key="other" data-sort-default="desc" tabindex="0" aria-sort="none" style="width: 95px;">KT khác <span class="sort-icon" aria-hidden="true">⇅</span></th>
               </tr>
             </thead>
             <tbody id="procedure-summary-tbody"></tbody>
           </table>
+        </div>
+      </div>
+
+      <!-- PHÂN HỆ 3b: THEO CHUYÊN VIÊN & THỦ TỤC THEO CHUYÊN VIÊN -->
+      <div id="analytics-panel-specialist" style="display: none;">
+        <!-- Bảng 3b-1: Tổng hợp lượng hồ sơ theo Chuyên viên -->
+        <div class="report-card" style="margin-bottom: 14px;">
+          <div class="report-card-header">
+            <div class="report-card-title">
+              <span>👤 Tổng hợp lượng hồ sơ theo Chuyên viên được phân công</span>
+              <span style="font-size: 11px; font-weight: 500; color: #64748b;">(Ghép từ Sheet "Phân công": Cột B Mã/Số hồ sơ → Cột C Chuyên viên)</span>
+            </div>
+            <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+              <label style="display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 600; color: #334155; cursor: pointer; user-select: none;" title="Ẩn các hồ sơ chưa có trong Sheet Phân công để tỷ trọng và danh sách thủ tục tập trung vào các chuyên viên được giao">
+                <input type="checkbox" id="specialist-only-assigned-toggle" checked>
+                <span>Chỉ xem hồ sơ đã phân công</span>
+              </label>
+              <span id="specialist-matched-badge" class="tag tag-neutral">0 hồ sơ đã phân công</span>
+              <span id="specialist-summary-count-badge" class="tag tag-primary">0 chuyên viên</span>
+            </div>
+          </div>
+          <div class="table-container">
+            <table>
+              <thead>
+                <tr>
+                  <th style="width: 45px;">STT</th>
+                  <th class="sortable" data-sort-table="specialist" data-sort-key="specialist" data-sort-default="asc" tabindex="0" aria-sort="none">Chuyên viên phụ trách <span class="sort-icon" aria-hidden="true">⇅</span></th>
+                  <th class="sortable" data-sort-table="specialist" data-sort-key="total" data-sort-default="desc" tabindex="0" aria-sort="none" style="text-align: right; width: 82px;">Tổng số <span class="sort-icon" aria-hidden="true">⇅</span></th>
+                  <th class="sortable" data-sort-table="specialist" data-sort-key="percent" data-sort-default="desc" tabindex="0" aria-sort="none" style="width: 140px;">Tỷ trọng <span class="sort-icon" aria-hidden="true">⇅</span></th>
+                  <th class="center sortable" data-sort-table="specialist" data-sort-key="overdue" data-sort-default="desc" tabindex="0" aria-sort="none" style="width: 74px;">Hết hạn <span class="sort-icon" aria-hidden="true">⇅</span></th>
+                  <th class="center sortable" data-sort-table="specialist" data-sort-key="near" data-sort-default="desc" tabindex="0" aria-sort="none" style="width: 78px;">Sắp hết <span class="sort-icon" aria-hidden="true">⇅</span></th>
+                  <th class="center sortable" data-sort-table="specialist" data-sort-key="processing" data-sort-default="desc" tabindex="0" aria-sort="none" style="width: 78px;">Đang XL <span class="sort-icon" aria-hidden="true">⇅</span></th>
+                  <th class="center sortable" data-sort-table="specialist" data-sort-key="before" data-sort-default="desc" tabindex="0" aria-sort="none" style="width: 82px;">HT trước <span class="sort-icon" aria-hidden="true">⇅</span></th>
+                  <th class="center sortable" data-sort-table="specialist" data-sort-key="ontime" data-sort-default="desc" tabindex="0" aria-sort="none" style="width: 82px;">HT đúng <span class="sort-icon" aria-hidden="true">⇅</span></th>
+                  <th class="center sortable" data-sort-table="specialist" data-sort-key="late" data-sort-default="desc" tabindex="0" aria-sort="none" style="width: 76px;">HT trễ <span class="sort-icon" aria-hidden="true">⇅</span></th>
+                  <th class="center sortable" data-sort-table="specialist" data-sort-key="other" data-sort-default="desc" tabindex="0" aria-sort="none" style="width: 82px;">KT khác <span class="sort-icon" aria-hidden="true">⇅</span></th>
+                  <th class="center sortable" data-sort-table="specialist" data-sort-key="onTimeRate" data-sort-default="desc" tabindex="0" aria-sort="none" style="width: 96px;">Đúng hạn % <span class="sort-icon" aria-hidden="true">⇅</span></th>
+                </tr>
+              </thead>
+              <tbody id="specialist-summary-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Bảng 3b-2: Lượng hồ sơ theo từng Tên thủ tục hành chính của Chuyên viên -->
+        <div class="report-card">
+          <div class="report-card-header">
+            <div class="report-card-title">
+              <span>📋 Chi tiết theo từng "Tên thủ tục hành chính" của Chuyên viên</span>
+              <span id="specialist-proc-scope-badge" class="tag tag-primary">Tất cả chuyên viên</span>
+            </div>
+            <span id="specialist-proc-count-badge" class="tag tag-neutral">0 dòng</span>
+          </div>
+          <div class="toolbar" style="margin-bottom: 10px; padding: 8px 12px;">
+            <select id="specialist-proc-filter" class="filter-select" style="min-width: 210px;" aria-label="Chọn chuyên viên">
+              <option value="">-- Tất cả Chuyên viên --</option>
+            </select>
+            <div class="search-input-wrap">
+              <span class="search-icon">🔍</span>
+              <input type="text" id="specialist-proc-search" placeholder="Tìm nhanh theo Tên thủ tục hành chính hoặc tên Chuyên viên...">
+            </div>
+            <button type="button" id="specialist-proc-reset-btn" class="btn btn-secondary btn-sm">Đặt lại</button>
+          </div>
+          <div class="table-container">
+            <table>
+              <thead>
+                <tr>
+                  <th style="width: 45px;">STT</th>
+                  <th class="sortable" data-sort-table="specialist-proc" data-sort-key="specialist" data-sort-default="asc" tabindex="0" aria-sort="none" style="width: 175px;">Chuyên viên <span class="sort-icon" aria-hidden="true">⇅</span></th>
+                  <th class="sortable" data-sort-table="specialist-proc" data-sort-key="proc" data-sort-default="asc" tabindex="0" aria-sort="none">Tên thủ tục hành chính <span class="sort-icon" aria-hidden="true">⇅</span></th>
+                  <th class="sortable" data-sort-table="specialist-proc" data-sort-key="total" data-sort-default="desc" tabindex="0" aria-sort="none" style="text-align: right; width: 80px;">Tổng số <span class="sort-icon" aria-hidden="true">⇅</span></th>
+                  <th class="center sortable" data-sort-table="specialist-proc" data-sort-key="overdue" data-sort-default="desc" tabindex="0" aria-sort="none" style="width: 74px;">Hết hạn <span class="sort-icon" aria-hidden="true">⇅</span></th>
+                  <th class="center sortable" data-sort-table="specialist-proc" data-sort-key="near" data-sort-default="desc" tabindex="0" aria-sort="none" style="width: 78px;">Sắp hết <span class="sort-icon" aria-hidden="true">⇅</span></th>
+                  <th class="center sortable" data-sort-table="specialist-proc" data-sort-key="processing" data-sort-default="desc" tabindex="0" aria-sort="none" style="width: 78px;">Đang XL <span class="sort-icon" aria-hidden="true">⇅</span></th>
+                  <th class="center sortable" data-sort-table="specialist-proc" data-sort-key="before" data-sort-default="desc" tabindex="0" aria-sort="none" style="width: 82px;">HT trước <span class="sort-icon" aria-hidden="true">⇅</span></th>
+                  <th class="center sortable" data-sort-table="specialist-proc" data-sort-key="ontime" data-sort-default="desc" tabindex="0" aria-sort="none" style="width: 82px;">HT đúng <span class="sort-icon" aria-hidden="true">⇅</span></th>
+                  <th class="center sortable" data-sort-table="specialist-proc" data-sort-key="late" data-sort-default="desc" tabindex="0" aria-sort="none" style="width: 76px;">HT trễ <span class="sort-icon" aria-hidden="true">⇅</span></th>
+                  <th class="center sortable" data-sort-table="specialist-proc" data-sort-key="other" data-sort-default="desc" tabindex="0" aria-sort="none" style="width: 82px;">KT khác <span class="sort-icon" aria-hidden="true">⇅</span></th>
+                </tr>
+              </thead>
+              <tbody id="specialist-proc-tbody"></tbody>
+            </table>
+          </div>
         </div>
       </div>
 
@@ -1864,26 +1986,33 @@
         <div class="toolbar" style="margin-bottom: 10px; padding: 8px 12px;">
           <div class="search-input-wrap">
             <span class="search-icon">🔍</span>
-            <input type="text" id="status-detail-search-input" placeholder="Tìm theo Mã hồ sơ, Thủ tục, Người nộp, Số điện thoại...">
+            <input type="text" id="status-detail-search-input" placeholder="Tìm theo Mã hồ sơ, Chuyên viên, Thủ tục, Người nộp, SĐT...">
           </div>
-          <select id="status-detail-filter-domain" class="filter-select" style="min-width: 190px;" aria-label="Lĩnh vực">
+          <select id="status-detail-filter-domain" class="filter-select" style="min-width: 185px;" aria-label="Lĩnh vực">
             <option value="">-- Tất cả Lĩnh vực --</option>
           </select>
+          <select id="status-detail-filter-specialist" class="filter-select" style="min-width: 185px;" aria-label="Chuyên viên">
+            <option value="">-- Tất cả Chuyên viên --</option>
+          </select>
           <button type="button" id="status-detail-reset-btn" class="btn btn-secondary">Đặt lại</button>
+          <button type="button" id="status-detail-export-btn" class="btn btn-success btn-sm" title="Xuất danh sách hồ sơ đang lọc & tổng hợp trạng thái ra Excel (.xlsx)">📥 Xuất Excel DS lọc</button>
         </div>
+
+        <div id="status-detail-col-l-bar" class="status-pills-bar" style="margin-bottom: 10px; padding: 6px 10px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; align-items: center;"></div>
 
         <div class="table-container">
           <table>
             <thead>
               <tr>
                 <th style="width: 45px;">STT</th>
-                <th style="width: 140px;">Mã hồ sơ</th>
-                <th>Tên thủ tục hành chính</th>
-                <th>Lĩnh vực</th>
-                <th>Người nộp / Điện thoại</th>
-                <th style="width: 110px;">Ngày tiếp nhận</th>
-                <th style="width: 110px;">Hạn trả</th>
-                <th class="center" style="width: 120px;">Tiến độ</th>
+                <th class="sortable" data-sort-table="status-detail" data-sort-key="maHoSo" data-sort-default="asc" tabindex="0" aria-sort="none" style="width: 145px;">Mã hồ sơ <span class="sort-icon" aria-hidden="true">⇅</span></th>
+                <th class="sortable" data-sort-table="status-detail" data-sort-key="tenThuTuc" data-sort-default="asc" tabindex="0" aria-sort="none">Tên thủ tục hành chính <span class="sort-icon" aria-hidden="true">⇅</span></th>
+                <th class="sortable" data-sort-table="status-detail" data-sort-key="tenLinhVuc" data-sort-default="asc" tabindex="0" aria-sort="none">Lĩnh vực <span class="sort-icon" aria-hidden="true">⇅</span></th>
+                <th class="sortable" data-sort-table="status-detail" data-sort-key="chuyenVien" data-sort-default="asc" tabindex="0" aria-sort="none">Chuyên viên <span class="sort-icon" aria-hidden="true">⇅</span></th>
+                <th class="sortable" data-sort-table="status-detail" data-sort-key="citizen" data-sort-default="asc" tabindex="0" aria-sort="none">Người nộp / Điện thoại <span class="sort-icon" aria-hidden="true">⇅</span></th>
+                <th class="sortable" data-sort-table="status-detail" data-sort-key="ngayTiepNhan" data-sort-default="asc" tabindex="0" aria-sort="none" style="width: 120px;">Ngày tiếp nhận <span class="sort-icon" aria-hidden="true">⇅</span></th>
+                <th class="sortable" data-sort-table="status-detail" data-sort-key="ngayHenTra" data-sort-default="asc" tabindex="0" aria-sort="none" style="width: 115px;">Hạn trả <span class="sort-icon" aria-hidden="true">⇅</span></th>
+                <th class="center sortable" data-sort-table="status-detail" data-sort-key="formulaStatus" data-sort-default="asc" tabindex="0" aria-sort="none" style="width: 125px;">Tiến độ <span class="sort-icon" aria-hidden="true">⇅</span></th>
                 <th class="center" style="width: 80px;">Chi tiết</th>
               </tr>
             </thead>
@@ -1911,19 +2040,101 @@
             <label for="settings-sheet-url">Đường link Google Sheet:</label>
             <div style="display: flex; gap: 8px;">
               <input type="url" id="settings-sheet-url" class="form-control" style="height: var(--ctl-h);" placeholder="https://docs.google.com/spreadsheets/d/.../edit" spellcheck="false" autocomplete="off">
-              <button type="button" id="settings-fetch-meta-btn" class="btn btn-secondary">🔄 Quét Lĩnh vực & Trạng thái</button>
+              <button type="button" id="settings-fetch-meta-btn" class="btn btn-secondary">🔄 Quét Cấu trúc, Sheet & Trạng thái</button>
             </div>
             <div class="hint">
-              Bảng tính phải có trang tính tên chính xác <b>Nhập DL</b> (dữ liệu từ Cột A đến Cột L).
-              <span class="mode-only-extension">Tiện ích dùng phiên đăng nhập Google của trình duyệt; nếu không đăng nhập đúng tài khoản có quyền xem, cần mở chia sẻ <i>"Bất kỳ ai có đường liên kết đều có thể xem"</i>.</span>
-              <span class="mode-only-desktop">Bản Desktop cần quyền chia sẻ <i>"Bất kỳ ai có đường liên kết đều có thể xem"</i>.</span>
+              Hệ thống đọc dữ liệu từ các trang tính (mặc định <b>Nhập DL</b> hoặc chọn nhiều sheet bên dưới) và bảng tính cần được bật quyền chia sẻ <i>"Bất kỳ ai có đường liên kết đều có thể xem"</i>.
             </div>
             <div style="margin-top: 10px; background: #fffbeb; border: 1px solid #fef08a; border-left: 4px solid #eab308; padding: 10px 14px; border-radius: 6px; font-size: 12.5px; color: #854d0e; line-height: 1.45;">
               ⚠️ <b>Lưu ý:</b> Chỉ xử lý dữ liệu trích xuất từ Hệ thống thông tin giải quyết TTHC
-              <a href="https://motcuannmt.mae.gov.vn/" target="_blank" rel="noopener noreferrer" style="color: #b45309; font-weight: 700;">motcuannmt.mae.gov.vn</a>
+              <a href="https://motcuannmt.mae.gov.vn/" target="_blank" rel="noopener noreferrer" class="link-portal" style="color: #b45309; font-weight: 700; font-size: inherit; opacity: 1; margin-left: 0;">motcuannmt.mae.gov.vn</a>
               (đúng thứ tự Cột A–L). Bảng tính chứa họ tên công dân — chỉ chia sẻ link cho cán bộ có nhiệm vụ.
             </div>
           </div>
+        </div>
+
+        <!-- 1a. Danh sách Trang tính (Sheets) theo dõi & gộp dữ liệu -->
+        <div class="card">
+          <div class="card-title" style="justify-content: space-between;">
+            <span>📑 Danh sách Trang tính (Sheets) theo dõi & gộp dữ liệu</span>
+            <span id="settings-sheet-count-badge" class="badge-pill badge-total" style="font-size: 11px; padding: 2px 8px;">1 đã chọn</span>
+          </div>
+          <div style="font-size: 12px; color: #475569; margin-bottom: 8px;">
+            Hệ thống hỗ trợ đọc và tổng hợp dữ liệu từ nhiều sheet (tab) khác nhau trong cùng một file Google Sheet. Dữ liệu trùng lặp theo <b>Mã hồ sơ</b> sẽ được tự động khử trùng (ưu tiên bản ghi đã hoàn thành hoặc mới hơn).
+          </div>
+          <div class="card-actions">
+            <button type="button" id="settings-btn-select-all-sheets" class="btn btn-secondary btn-sm">Chọn tất cả</button>
+            <button type="button" id="settings-btn-deselect-all-sheets" class="btn btn-secondary btn-sm">Bỏ chọn tất cả</button>
+            <button type="button" id="settings-btn-select-default-sheet" class="btn btn-secondary btn-sm">Chỉ chọn "Nhập DL"</button>
+          </div>
+          <div id="settings-sheets-container" class="checkbox-grid">
+            <label class="checkbox-label">
+              <input type="checkbox" name="sheet" value="Nhập DL" checked>
+              <span>Nhập DL (mặc định)</span>
+            </label>
+          </div>
+          <div class="form-group" style="margin-top: 10px; margin-bottom: 0;">
+            <label for="settings-custom-sheets" style="font-size: 12px; font-weight: 600; color: #475569;">
+              Hoặc nhập danh sách tên Sheet bổ sung (cách nhau bởi dấu phẩy hoặc xuống dòng):
+            </label>
+            <input type="text" id="settings-custom-sheets" class="form-control" style="height: var(--ctl-h);" placeholder="VD: Nhập DL, Dashboard tổng hợp, Sheet2..." spellcheck="false" autocomplete="off">
+            <div class="hint">Dự phòng khi quyền xem bảng tính bị giới hạn không quét được danh sách tab tự động.</div>
+          </div>
+        </div>
+
+        <!-- 1a-2. Cấu hình Sheet Phân công Chuyên viên -->
+        <div class="card">
+          <div class="card-title" style="justify-content: space-between;">
+            <span>👤 Sheet Phân công Chuyên viên xử lý hồ sơ</span>
+            <span id="settings-assign-status-badge" class="badge-pill badge-total" style="font-size: 11px; padding: 2px 8px;">Mặc định: Sheet "Phân công"</span>
+          </div>
+          <div style="font-size: 12px; color: #475569; margin-bottom: 10px;">
+            Hệ thống tự động đối chiếu <b>Mã hồ sơ</b> với Sheet <b>"Phân công"</b> (Cột B: <i>Số hồ sơ / Mã hồ sơ</i>, Cột C: <i>Phân công</i>) để xác định chuyên viên phụ trách và tổng hợp thống kê theo chuyên viên &amp; thủ tục.
+          </div>
+          <div style="display: grid; grid-template-columns: 2fr 1fr 1fr; gap: 10px;">
+            <div class="form-group" style="margin-bottom: 0;">
+              <label for="settings-assign-sheet">Tên Sheet phân công:</label>
+              <input type="text" id="settings-assign-sheet" class="form-control" style="height: var(--ctl-h);" value="Phân công" placeholder="Phân công (để trống nếu tắt)" spellcheck="false" autocomplete="off">
+            </div>
+            <div class="form-group" style="margin-bottom: 0;">
+              <label for="settings-assign-code-col">Cột Số/Mã hồ sơ:</label>
+              <input type="text" id="settings-assign-code-col" class="form-control" style="height: var(--ctl-h); text-transform: uppercase;" value="B" maxlength="3" placeholder="B" spellcheck="false" autocomplete="off">
+            </div>
+            <div class="form-group" style="margin-bottom: 0;">
+              <label for="settings-assign-person-col">Cột Chuyên viên:</label>
+              <input type="text" id="settings-assign-person-col" class="form-control" style="height: var(--ctl-h); text-transform: uppercase;" value="C" maxlength="3" placeholder="C" spellcheck="false" autocomplete="off">
+            </div>
+          </div>
+          <div class="hint" style="margin-top: 6px;">Nếu giữ mặc định B và C, hệ thống vẫn tự nhận diện tiêu đề "Số hồ sơ"/"Mã hồ sơ" và "Phân công". Để trống tên Sheet nếu muốn tắt đối chiếu phân công.</div>
+        </div>
+
+        <!-- 1a-3. Kết nối Google OAuth 2.0 (Ghi trực tiếp phân công lên Google Sheets API v4) -->
+        <div class="card" id="settings-google-oauth-card">
+          <div class="card-title" style="justify-content: space-between; flex-wrap: wrap; gap: 6px;">
+            <span>🔐 Kết nối Google OAuth 2.0 (Cập nhật trực tiếp Sheet "Phân công")</span>
+            <span id="settings-oauth-status-badge" class="badge-pill badge-total" style="font-size: 11px; padding: 2px 9px;">⚪ Chưa đăng nhập Google</span>
+          </div>
+          <div style="font-size: 12px; color: #475569; margin-bottom: 10px; line-height: 1.5;">
+            Dùng <b>Google OAuth 2.0 + Google Sheets API v4</b> để chỉnh sửa chuyên viên trực tiếp từ nút <b>✏️</b> trong <i>Modal Chi tiết hồ sơ</i>.
+            Quyền chỉnh sửa tuân thủ 100% quyền <b>Người chỉnh sửa / Người xem</b> của tài khoản Google đăng nhập trên trình duyệt.
+          </div>
+          <div class="form-group" style="margin-bottom: 8px;">
+            <label for="settings-google-client-id">Google OAuth Client ID (loại Web application):</label>
+            <input type="text" id="settings-google-client-id" class="form-control" style="height: var(--ctl-h);" placeholder="1234567890-xxxxxxxx.apps.googleusercontent.com" spellcheck="false" autocomplete="off">
+            <div class="hint">Tạo miễn phí tại Google Cloud Console (không cần Client Secret trên bản Web).</div>
+          </div>
+          <div class="oauth-redirect-box">
+            <span style="font-size: 11.5px; font-weight: 700; color: #334155; white-space: nowrap;">Authorized Redirect URI:</span>
+            <code id="settings-oauth-redirect-uri">Đang xác định...</code>
+            <button type="button" id="settings-btn-copy-redirect" class="btn btn-secondary btn-xs">📋 Sao chép</button>
+          </div>
+          <div class="hint" style="margin-top: 4px;">Dán địa chỉ trên vào mục <b>Authorized redirect URIs</b> của Web OAuth Client trong Google Cloud Console.</div>
+          <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 10px;">
+            <button type="button" id="settings-btn-google-signin" class="btn btn-primary btn-sm">🔐 Đăng nhập Google</button>
+            <button type="button" id="settings-btn-google-logout" class="btn btn-secondary btn-sm" style="display: none;">🚪 Đăng xuất Google</button>
+            <button type="button" id="settings-btn-google-test" class="btn btn-secondary btn-sm">🔍 Kiểm tra kết nối Sheet API</button>
+          </div>
+          <div id="settings-oauth-msg" class="specialist-editor-msg" role="status" aria-live="polite"></div>
         </div>
 
         <!-- 1b. Cấu hình vị trí cột dữ liệu -->
@@ -1939,7 +2150,7 @@
             Tùy biến vị trí cột tương ứng với biểu mẫu xuất dữ liệu. Nếu phần mềm Một Cửa thay đổi thứ tự cột xuất ra, bạn có thể chỉnh lại tại đây mà không cần sửa code.
           </div>
           <div id="col-mapping-container" class="col-mapping-grid">
-            <!-- Render động từ alert.js -->
+            <!-- Render động từ app.js -->
           </div>
         </div>
 
@@ -1963,7 +2174,7 @@
             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
               <span style="font-size: 12.5px; font-weight: 700; color: #334155;">Danh sách các bước trong quy trình:</span>
               <div style="display: flex; gap: 8px;">
-                <button type="button" id="btn-default-steps" class="btn btn-secondary btn-xs">↺ Mẫu 4 bước</button>
+                <button type="button" id="btn-default-steps" class="btn btn-secondary btn-xs">↺ Quét lại bước từ Sheet</button>
                 <button type="button" id="btn-add-step" class="btn btn-secondary btn-xs">➕ Thêm bước</button>
               </div>
             </div>
@@ -1979,7 +2190,7 @@
                   </tr>
                 </thead>
                 <tbody id="steps-tbody">
-                  <!-- Render động từ alert.js -->
+                  <!-- Render động từ app.js -->
                 </tbody>
               </table>
             </div>
@@ -1994,30 +2205,53 @@
           <div class="card-title"><span>⏱️ Ngưỡng cảnh báo, cách tính thời gian & chu kỳ quét</span></div>
           <div class="form-row-2">
             <div class="form-group">
-              <label for="settings-threshold-under7">Thủ tục dưới 7 ngày — cảnh báo khi thời gian còn lại ≤</label>
-              <div style="display: flex; align-items: center; gap: 8px;">
-                <input type="number" id="settings-threshold-under7" class="form-control" style="height: var(--ctl-h);" min="1" max="90" step="1" value="20">
-                <span style="font-weight: 600;">%</span>
-              </div>
-              <div class="hint">Mặc định: 20% tổng thời gian quy trình</div>
+              <label for="settings-warn-percent-mid">Thủ tục có thời hạn <b>từ 3 đến 15 ngày</b> — cảnh báo "Sắp hết hạn" khi còn:</label>
+              <select id="settings-warn-percent-mid" class="form-control" style="height: var(--ctl-h);">
+                  <option value="10">≤ 10% thời gian</option>
+                  <option value="15">≤ 15% thời gian</option>
+                  <option value="20">≤ 20% thời gian</option>
+                  <option value="25">≤ 25% thời gian</option>
+                  <option value="30">≤ 30% thời gian</option>
+                  <option value="35">≤ 35% thời gian</option>
+                  <option value="40" selected>≤ 40% thời gian (Chuẩn Sheet: 0,4)</option>
+                  <option value="45">≤ 45% thời gian</option>
+                  <option value="50">≤ 50% thời gian</option>
+                  <option value="60">≤ 60% thời gian</option>
+                  <option value="70">≤ 70% thời gian</option>
+                  <option value="80">≤ 80% thời gian</option>
+              </select>
+              <div class="hint">Mặc định: ≤ 40% (0,4 theo công thức Google Sheet).</div>
             </div>
             <div class="form-group">
-              <label for="settings-threshold-over7">Thủ tục từ 7 ngày trở lên — cảnh báo khi thời gian còn lại ≤</label>
-              <div style="display: flex; align-items: center; gap: 8px;">
-                <input type="number" id="settings-threshold-over7" class="form-control" style="height: var(--ctl-h);" min="1" max="90" step="1" value="15">
-                <span style="font-weight: 600;">%</span>
-              </div>
-              <div class="hint">Mặc định: 15% tổng thời gian quy trình</div>
+              <label for="settings-warn-percent-long">Thủ tục có thời hạn <b>trên 15 ngày</b> — cảnh báo "Sắp hết hạn" khi còn:</label>
+              <select id="settings-warn-percent-long" class="form-control" style="height: var(--ctl-h);">
+                  <option value="10">≤ 10% thời gian</option>
+                  <option value="15">≤ 15% thời gian</option>
+                  <option value="20">≤ 20% thời gian</option>
+                  <option value="25">≤ 25% thời gian</option>
+                  <option value="30" selected>≤ 30% thời gian (Chuẩn Sheet: 0,3)</option>
+                  <option value="35">≤ 35% thời gian</option>
+                  <option value="40">≤ 40% thời gian</option>
+                  <option value="45">≤ 45% thời gian</option>
+                  <option value="50">≤ 50% thời gian</option>
+                  <option value="60">≤ 60% thời gian</option>
+                  <option value="70">≤ 70% thời gian</option>
+                  <option value="80">≤ 80% thời gian</option>
+              </select>
+              <div class="hint">Mặc định: ≤ 30% (0,3 theo công thức Google Sheet). Hồ sơ dưới 3 ngày chưa tới hạn → Đang xử lý.</div>
             </div>
+          </div>
+          <div class="hint" id="settings-warn-rule-unit" style="margin: -6px 0 14px;">
+            Tỷ lệ thời gian còn lại được tính theo <b>ngày tự nhiên</b> (<code>(INT(G) - TODAY()) / (INT(G) - INT(F))</code>, khớp công thức Sheet). Hồ sơ có hạn hôm nay hoặc đã qua hạn (<code>≤ 0</code> ngày) luôn được báo <b>Hết hạn</b>.
           </div>
           <div class="form-row-2">
             <div class="form-group">
               <label for="settings-calc-method">Cách tính thời gian quy trình:</label>
               <select id="settings-calc-method" class="form-control" style="height: var(--ctl-h);">
+                <option value="calendar_days" selected>Ngày tự nhiên — Chuẩn công thức Google Sheet (Khuyến nghị)</option>
                 <option value="working_days">Ngày làm việc (trừ T7, CN, ngày lễ & ngày nghỉ bổ sung)</option>
-                <option value="calendar_days">Ngày tự nhiên (gồm cả T7, CN)</option>
               </select>
-              <div class="hint">Khuyến nghị: tính theo ngày làm việc như hệ thống Một cửa</div>
+              <div class="hint">Mặc định: Ngày tự nhiên khớp công thức Google Sheet; có thể chuyển sang Ngày làm việc nếu muốn trừ T7, CN và ngày lễ.</div>
             </div>
             <div class="form-group">
               <label for="settings-check-interval">Chu kỳ tự động quét và kiểm tra:</label>
@@ -2030,22 +2264,44 @@
               </select>
               <div class="hint">Tự quét ngầm và nhắc khi có hồ sơ đến hạn</div>
             </div>
-            <div class="form-group mode-only-desktop" style="margin-top: 10px; padding: 10px 12px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px;">
-              <label style="display: flex; align-items: center; gap: 8px; font-weight: 600; color: #1e293b; cursor: pointer; margin: 0;">
-                <input type="checkbox" id="settings-autostart" style="width: 17px; height: 17px; cursor: pointer;">
-                <span>🚀 Tự khởi động cùng Windows (chạy ngầm khi bật máy)</span>
-              </label>
-              <div class="hint" style="margin-top: 3px; margin-left: 25px;">
-                Tự động chạy ngầm dưới khay hệ thống và theo dõi hồ sơ ngay sau khi khởi động lại máy tính.
-              </div>
-            </div>
           </div>
           <div class="form-group" style="margin-bottom: 0;">
-            <label for="settings-extra-holidays">Ngày nghỉ bổ sung (Tết Âm lịch, Giỗ Tổ, nghỉ bù…):</label>
-            <textarea id="settings-extra-holidays" class="form-control" rows="4" spellcheck="false" placeholder="Mỗi dòng một ngày DD/MM/YYYY hoặc một khoảng DD/MM/YYYY-DD/MM/YYYY"></textarea>
-            <div class="hint" style="display: flex; justify-content: space-between; gap: 10px; align-items: center; flex-wrap: wrap;">
-              <span>Ngày lễ cố định 01/01, 30/04, 01/05, 02/09 đã được tính sẵn. Hãy bổ sung lịch nghỉ hằng năm theo thông báo chính thức.</span>
-              <button type="button" id="settings-btn-default-holidays" class="btn btn-secondary btn-xs">Nạp lịch nghỉ 2026</button>
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; flex-wrap: wrap; gap: 8px;">
+              <label for="settings-extra-holidays" style="margin: 0; font-weight: 600; color: #1e293b;">
+                📅 Quản lý Ngày nghỉ lễ & Hoán đổi:
+              </label>
+              <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+                <button type="button" id="settings-btn-fetch-online-holidays" class="btn btn-primary btn-xs" style="gap: 4px;">
+                  🔄 Tải tự động từ API Quốc tế
+                </button>
+                <button type="button" id="settings-btn-default-holidays" class="btn btn-secondary btn-xs">
+                  Nạp mẫu 2026
+                </button>
+                <button type="button" id="settings-btn-clear-holidays" class="btn btn-secondary btn-xs" style="color: #dc2626;">
+                  Xóa trắng
+                </button>
+              </div>
+            </div>
+
+            <!-- Preview các ngày lễ tự động đã tải được -->
+            <div id="settings-online-holidays-box" style="display: none; margin-bottom: 8px; padding: 10px 12px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px;">
+              <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
+                <span style="font-size: 12px; font-weight: 700; color: #0284c7;">
+                  🌐 Ngày lễ tự động tải về (<span id="settings-online-holidays-count">0</span> ngày):
+                </span>
+                <span id="settings-online-holidays-status" style="font-size: 11px; color: #64748b;">Nguồn: Google Calendar VN</span>
+              </div>
+              <div id="settings-online-holidays-tags" style="display: flex; flex-wrap: wrap; gap: 4px; max-height: 100px; overflow-y: auto;">
+                <!-- Render các badge ngày lễ tự động -->
+              </div>
+            </div>
+
+            <label for="settings-extra-holidays" style="font-size: 12px; color: #475569; font-weight: 500; margin-bottom: 4px; display: block;">
+              Bổ sung / điều chỉnh thủ công (lịch nghỉ riêng, hoán đổi theo công văn):
+            </label>
+            <textarea id="settings-extra-holidays" class="form-control" rows="3" spellcheck="false" placeholder="Mỗi dòng một ngày DD/MM/YYYY hoặc một khoảng DD/MM/YYYY-DD/MM/YYYY (VD: 27/04/2026 hoặc 16/02/2026-20/02/2026)"></textarea>
+            <div class="hint" style="margin-top: 4px;">
+              💡 Ứng dụng tự động kết hợp: <b>Thứ 7, CN</b> + <b>Lễ cố định (01/01, 30/04, 01/05, 02/09)</b> + <b>Lễ tự động tải từ API</b> + <b>Các ngày điều chỉnh thủ công ở trên</b>.
             </div>
           </div>
         </div>
@@ -2086,16 +2342,13 @@
           <div class="hint">Không chọn trạng thái nào = đối chiếu tất cả trạng thái chưa kết thúc.</div>
         </div>
 
-        <!-- 5. Lưu -->
-        <div class="settings-actions">
-          <button type="button" id="settings-test-btn" class="btn btn-secondary btn-lg">🔍 Kiểm tra kết nối</button>
-          <!-- Xuất / Nhập cấu hình JSON (Web) -->
-        <div class="card" style="margin-top: 14px;">
+        <!-- 5. Sao lưu & Chia sẻ cấu hình (Web) -->
+        <div class="card">
           <div class="card-title">
             <span>💾 Sao Lưu &amp; Chia Sẻ Cấu Hình (JSON)</span>
           </div>
           <div style="font-size: 12px; color: #475569; margin-bottom: 10px;">
-            Vì ứng dụng chạy trên Web Vercel và lưu cấu hình trong trình duyệt cá nhân, bạn có thể xuất tệp cấu hình để lưu trữ dự phòng hoặc nhập vào máy tính/điện thoại khác để dùng ngay lập tức.
+            Vì ứng dụng chạy trên Web PWA và lưu cấu hình trong trình duyệt cá nhân, bạn có thể xuất tệp cấu hình để lưu trữ dự phòng hoặc nhập vào máy tính/điện thoại khác để dùng ngay lập tức.
           </div>
           <div style="display: flex; gap: 10px; flex-wrap: wrap;">
             <button type="button" id="btn-export-config" class="btn btn-secondary btn-sm">📤 Xuất cấu hình ra tệp JSON</button>
@@ -2106,7 +2359,10 @@
           </div>
         </div>
 
-        <button type="button" id="settings-save-btn" class="btn btn-success btn-lg">💾 Lưu & áp dụng ngay</button>
+        <!-- 6. Lưu -->
+        <div class="settings-actions">
+          <button type="button" id="settings-test-btn" class="btn btn-secondary btn-lg">🔍 Kiểm tra kết nối</button>
+          <button type="button" id="settings-save-btn" class="btn btn-success btn-lg">💾 Lưu & áp dụng ngay</button>
         </div>
         <div id="settings-status-msg" class="settings-msg" role="status" aria-live="polite"></div>
       </div>
@@ -2126,26 +2382,26 @@
             </p>
           </div>
           <div style="display: flex; gap: 8px;">
-            <button type="button" id="guide-hero-btn-install" class="btn btn-success">🖥️ Lối tắt Desktop</button>
+            <button type="button" id="guide-hero-btn-install" class="btn btn-success">📲 Cài App PWA</button>
             <button type="button" id="guide-hero-btn-settings" class="btn btn-on-dark">⚙️ Đến Cài đặt</button>
           </div>
         </div>
 
         <!-- Thanh điều hướng phụ chuyên đề -->
         <div class="guide-nav-bar">
-          <button class="guide-nav-btn active" data-guide-target="guide-sec-desktop">
+          <button type="button" class="guide-nav-btn active" data-guide-target="guide-sec-desktop">
             🖥️ 1. Ứng Dụng Desktop (.exe)
           </button>
-          <button class="guide-nav-btn" data-guide-target="guide-sec-extension">
+          <button type="button" class="guide-nav-btn" data-guide-target="guide-sec-extension">
             🌐 2. Tiện Ích Trình Duyệt (Extension)
           </button>
-          <button class="guide-nav-btn" data-guide-target="guide-sec-sheet">
+          <button type="button" class="guide-nav-btn" data-guide-target="guide-sec-sheet">
             📋 3. Quy Chuẩn Google Sheets
           </button>
-          <button class="guide-nav-btn" data-guide-target="guide-sec-features">
+          <button type="button" class="guide-nav-btn" data-guide-target="guide-sec-features">
             📊 4. Khai Thác Các Tab Nghiệp Vụ
           </button>
-          <button class="guide-nav-btn" data-guide-target="guide-sec-faq">
+          <button type="button" class="guide-nav-btn" data-guide-target="guide-sec-faq">
             ❓ 5. Câu Hỏi Thường Gặp (FAQ)
           </button>
         </div>
@@ -2401,8 +2657,9 @@
               Chuyên trách giám sát các hồ sơ có nguy cơ chậm trễ hẹn với công dân. Tự động chia 2 nhóm cảnh báo:
             </p>
             <ul style="font-size: 12.5px; color: #475569; line-height: 1.6; margin: 0 0 10px 0; padding-left: 20px;">
-              <li><b style="color: #ef4444;">🔴 HẾT HẠN:</b> Đã quá ngày hẹn trả kết quả mà chưa hoàn thành. Cần giải quyết khẩn cấp!</li>
-              <li><b style="color: #f59e0b;">🟡 SẮP HẾT HẠN:</b> Thời gian còn lại ≤ ngưỡng cài đặt (mặc định 20% với thủ tục dưới 7 ngày, 15% với thủ tục từ 7 ngày trở lên).</li>
+              <li><b style="color: #ef4444;">🔴 HẾT HẠN:</b> Hồ sơ chưa kết thúc có ngày hẹn trả hôm nay hoặc đã qua (<code>INT(G) - TODAY() ≤ 0</code>).</li>
+              <li><b style="color: #f59e0b;">🟡 SẮP HẾT HẠN:</b> Tính theo tỷ lệ % thời gian còn lại (khớp công thức Sheet): thủ tục từ <b>3–15 ngày</b> còn <b>≤ 40%</b>; thủ tục <b>trên 15 ngày</b> còn <b>≤ 30%</b> (có thể tùy chỉnh % và đổi giữa Ngày tự nhiên / Ngày làm việc trong Cài đặt).</li>
+              <li><b style="color: #16a34a;">🟢 HOÀN THÀNH:</b> Có ngày kết thúc (Cột H) hoặc trạng thái rút/dừng/không tiếp nhận; so chính xác theo ngày và giờ (<code>INT(H) &lt; INT(G)</code> = trước hạn, <code>H ≤ G</code> = đúng hạn, <code>H &gt; G</code> = trễ hạn).</li>
             </ul>
             <div style="font-size: 12.5px; color: #475569;">
               👉 <b>Thao tác:</b> Bấm trực tiếp vào <b>Mã hồ sơ</b> hoặc nút <b>Chi tiết</b> để mở popup đối soát toàn văn hồ sơ.
@@ -2509,42 +2766,25 @@
     </div>
   </div>
 
-  <!-- Modal Lối tắt Desktop (bản tiện ích) -->
-  <div id="desktop-modal" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="desktop-modal-title">
-    <div class="modal-box">
-      <div class="modal-header">
-        <h3 id="desktop-modal-title" style="margin: 0; font-size: 15px; color: #ffffff;">🖥️ Mở ứng dụng trực tiếp từ Desktop</h3>
-        <button type="button" class="modal-close" data-close-modal="desktop-modal" aria-label="Đóng">✕</button>
+  <!-- Modal Cảnh Báo Thiếu Chuyên Viên Trước Khi Xuất Excel -->
+  <div id="export-missing-specialist-modal" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="export-missing-title">
+    <div class="modal-box" style="max-width: 780px;">
+      <div class="modal-header" style="background: #9a3412;">
+        <h3 id="export-missing-title" style="margin: 0; font-size: 14.5px; color: #ffffff;">⚠️ Phát hiện hồ sơ chưa phân công chuyên viên trước khi xuất Excel</h3>
+        <button type="button" class="modal-close" data-close-modal="export-missing-specialist-modal" aria-label="Đóng">✕</button>
       </div>
-      <div class="modal-body">
-        <p style="margin-top: 0; font-size: 13px; line-height: 1.5;">
-          Có 2 cách mở <b>Hồ Sơ Một Cửa</b> như một phần mềm riêng trên máy tính Windows:
-        </p>
-        <div class="detail-box">
-          <div style="font-weight: 700; color: #1e293b; margin-bottom: 6px;">🚀 Cách 1: Bản Desktop độc lập (khuyến nghị)</div>
-          <div style="font-size: 12.5px; color: #475569; line-height: 1.45;">
-            Nhấp đúp tệp <b>Cai_Dat_Ho_So_Mot_Cua.exe</b> trong thư mục ứng dụng. Bấm "Cài đặt": ứng dụng được cài vào <span class="code-pill">%LocalAppData%\HoSoMotCua\App</span>, tạo lối tắt trên Desktop / Start Menu và chạy dưới khay hệ thống. Gỡ bằng <b>Go_Cai_Dat_Ho_So_Mot_Cua.exe</b> hoặc Cài đặt Windows → Ứng dụng.
-          </div>
-        </div>
-        <div class="detail-box" style="margin-bottom: 0;">
-          <div style="font-weight: 700; color: #1e293b; margin-bottom: 6px;">⚡ Cách 2: Lối tắt mở thẳng tiện ích này</div>
-          <div style="font-size: 12.5px; color: #475569; line-height: 1.45; margin-bottom: 10px;">
-            Tải tệp <b>.bat</b>, nhấp đúp để chạy 1 lần. Lối tắt "Ho So Mot Cua" sẽ xuất hiện trên Desktop và mở tiện ích dưới dạng cửa sổ ứng dụng.
-          </div>
-          <button type="button" id="btn-download-shortcut-bat" class="btn btn-success">📥 Tải tệp tạo lối tắt (.bat)</button>
-        </div>
-      </div>
-      <div class="modal-footer" style="display: flex; justify-content: space-between; align-items: center;">
-        <button type="button" id="desktop-modal-btn-guide" class="btn btn-secondary">📖 Xem hướng dẫn</button>
-        <button type="button" class="btn btn-secondary" data-close-modal="desktop-modal">Đóng</button>
+      <div class="modal-body" id="export-missing-content"></div>
+      <div class="modal-footer" style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;">
+        <button type="button" id="btn-export-proceed-anyway" class="btn btn-primary">📥 Vẫn tiếp tục xuất Excel</button>
+        <button type="button" class="btn btn-secondary" data-close-modal="export-missing-specialist-modal">Đóng để bổ sung chuyên viên trước</button>
       </div>
     </div>
   </div>
 
   <div id="toast-container" aria-live="polite"></div>
 
-  <script src="core.js?v=1.1.3"></script>
-  <script src="charts.js?v=1.1.3"></script>
-  <script src="app.js?v=1.1.3"></script>
+  <script src="core.js?v=1.6.1"></script>
+  <script src="charts.js?v=1.6.1"></script>
+  <script src="app.js?v=1.6.1"></script>
 </body>
 </html>
