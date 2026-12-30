@@ -341,6 +341,10 @@ const Storage = {
         delete data.currentAlerts;
         try { localStorage.setItem(WEB_STORAGE_KEY, JSON.stringify(data)); } catch (_) {}
       }
+      if (data && !data.sheetUrl && HSMC.DEFAULT_SHEET_URL) {
+        data.sheetUrl = HSMC.DEFAULT_SHEET_URL;
+        if (!data.lastSheetUrl) data.lastSheetUrl = HSMC.DEFAULT_SHEET_URL;
+      }
       return data || {};
     } catch (e) {
       console.error("[WebStorage] Read error:", e);

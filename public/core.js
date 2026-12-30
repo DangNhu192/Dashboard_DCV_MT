@@ -17,7 +17,7 @@
   HSMC.DEFAULT_SELECTED_SHEETS = ["Nhập DL"];
   HSMC.CALC_VERSION = 9; // v9: loại Đã rút/Không tiếp nhận khỏi khối lượng chuyên viên + hẹn trả hôm nay chưa quá giờ -> Sắp hết hạn + kiểm tra thiếu chuyên viên trước khi xuất Excel
 
-  HSMC.DEFAULT_SHEET_URL = "";
+  HSMC.DEFAULT_SHEET_URL = "https://docs.google.com/spreadsheets/d/1bXBWTDZdadH3TrJP76InWX--qj5fSC_6bYpdlg89rMo/edit?gid=342857175#gid=342857175";
 
   HSMC.SHEET_NAME = "Nhập DL";
   HSMC.ASSIGNMENT_SHEET_NAME = "Phân công";
