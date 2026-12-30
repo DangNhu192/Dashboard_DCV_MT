@@ -163,19 +163,288 @@
       box-shadow: 0 2px 6px rgba(37, 99, 235, 0.35);
     }
 
+    /* Header Status Line (visible on both desktop & mobile) */
+    .header-status-line {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11.5px;
+      color: #cbd5e1;
+      margin-top: 2px;
+      max-width: 100%;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .header-status-line .status-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: #94a3b8;
+      flex-shrink: 0;
+    }
+    .header-status-line[data-state="ok"] .status-dot {
+      background: #22c55e;
+      box-shadow: 0 0 0 3px rgba(34, 197, 94, 0.22);
+    }
+    .header-status-line[data-state="ok"] { color: #e2e8f0; }
+    .header-status-line[data-state="loading"] .status-dot {
+      background: #38bdf8;
+      animation: hsmc-pulse 1.1s ease-in-out infinite;
+    }
+    .header-status-line[data-state="error"] .status-dot {
+      background: #ef4444;
+      box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.22);
+    }
+    .header-status-line[data-state="error"] { color: #fecaca; }
+    .header-status-line[data-state="missing"] .status-dot { background: #f59e0b; }
+    .header-status-line[data-state="missing"] { color: #fde68a; }
+    @keyframes hsmc-pulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.4; transform: scale(0.8); }
+    }
+
     .nav-actions {
       display: flex;
       gap: 6px;
-      flex-wrap: wrap;
+      flex-wrap: nowrap;
       align-items: center;
       order: 2;
+      flex-shrink: 0;
     }
-    @media (min-width: 1560px) {
+    .btn-nav-icon {
+      width: var(--ctl-h);
+      height: var(--ctl-h);
+      padding: 0;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      background: var(--header-surface);
+      color: #e2e8f0;
+      border: 1px solid var(--header-border);
+      border-radius: var(--radius);
+      font-size: 15px;
+      cursor: pointer;
+      transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+    }
+    .btn-nav-icon:hover {
+      background: #475569;
+      border-color: #64748b;
+      color: #ffffff;
+    }
+    .btn-nav-icon.active {
+      background: var(--primary);
+      border-color: #3b82f6;
+      color: #ffffff;
+    }
+
+    /* Grouped Excel export controls */
+    .excel-export-group {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding-left: 8px;
+      margin-left: 2px;
+      border-left: 1px solid var(--border);
+    }
+    .btn-outline-success {
+      background: #ffffff;
+      color: var(--success-hover);
+      border: 1px solid var(--success-border);
+    }
+    .btn-outline-success:hover {
+      background: var(--success-bg);
+      border-color: var(--success);
+    }
+
+    /* Beta tag & callout */
+    .tag-beta {
+      background: #ede9fe;
+      color: #6d28d9;
+      border: 1px solid #c4b5fd;
+      font-weight: 700;
+      letter-spacing: 0.2px;
+    }
+    .beta-banner {
+      background: #f5f3ff;
+      border: 1px solid #ddd6fe;
+      border-left: 4px solid #7c3aed;
+      border-radius: 7px;
+      padding: 10px 12px;
+      font-size: 12px;
+      color: #4c1d95;
+      line-height: 1.5;
+      margin-bottom: 12px;
+    }
+
+    /* Slide-over Drawer (Settings & Guide) */
+    .drawer-overlay {
+      position: fixed;
+      inset: 0;
+      background: rgba(15, 23, 42, 0.55);
+      backdrop-filter: blur(2px);
+      display: none;
+      justify-content: flex-end;
+      z-index: 950;
+    }
+    .drawer-panel {
+      width: min(720px, 100%);
+      height: 100%;
+      background: var(--bg);
+      display: flex;
+      flex-direction: column;
+      box-shadow: -8px 0 30px rgba(15, 23, 42, 0.25);
+      overflow: hidden;
+    }
+    .drawer-panel.drawer-wide {
+      width: min(920px, 100%);
+    }
+    .drawer-header {
+      background: var(--header-bg);
+      color: #ffffff;
+      padding: 12px 18px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      flex-shrink: 0;
+    }
+    .drawer-header h2 {
+      margin: 0;
+      font-size: 15px;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .drawer-subnav {
+      display: flex;
+      gap: 6px;
+      padding: 10px 16px;
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      overflow-x: auto;
+      flex-shrink: 0;
+    }
+    .settings-subtab-btn {
+      padding: 6px 12px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: #f8fafc;
+      color: #334155;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      transition: all 0.15s ease;
+    }
+    .settings-subtab-btn:hover {
+      background: #f1f5f9;
+      border-color: var(--border-hover);
+    }
+    .settings-subtab-btn.active {
+      background: var(--primary);
+      border-color: var(--primary);
+      color: #ffffff;
+    }
+    .drawer-body {
+      flex: 1;
+      overflow-y: auto;
+      padding: 14px 16px;
+      -webkit-overflow-scrolling: touch;
+    }
+    .settings-pane {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .settings-pane[hidden] {
+      display: none !important;
+    }
+    .drawer-footer {
+      background: var(--surface);
+      border-top: 1px solid var(--border);
+      padding: 10px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+    .drawer-footer .settings-actions {
+      margin: 0;
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .drawer-footer .settings-msg {
+      margin: 0;
+    }
+    .analytics-empty-banner {
+      background: var(--surface);
+      border: 1px dashed #cbd5e1;
+      border-radius: 9px;
+      padding: 14px 16px;
+      margin-bottom: 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      font-size: 12.5px;
+      color: #475569;
+    }
+    .col-mapping-details > summary {
+      cursor: pointer;
+      list-style: none;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-weight: 700;
+      font-size: 13px;
+      color: #1e293b;
+    }
+    .col-mapping-details > summary::-webkit-details-marker { display: none; }
+
+    @media (min-width: 1180px) {
       .nav-tabs { order: 2; width: auto; }
       .nav-actions { order: 3; }
     }
     @media (max-width: 760px) {
-      .brand .subtitle { display: none; }
+      .top-navbar { padding: 8px 12px; gap: 6px 8px; }
+      .brand { flex: 1 1 0; gap: 8px; }
+      .brand-icon { font-size: 19px; }
+      .brand h1 { font-size: 13px; letter-spacing: 0.1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .brand > div { min-width: 0; overflow: hidden; }
+      .header-status-line { display: flex; font-size: 11px; width: 100%; }
+      .nav-actions { gap: 4px; }
+      .nav-actions .btn-hide-mobile-label .btn-label { display: none; }
+      .nav-actions .btn-hide-mobile-label, .btn-nav-icon { padding: 0; width: 30px; min-width: 30px; height: 30px; justify-content: center; }
+      .nav-tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; width: 100%; }
+      .tab-btn { justify-content: center; padding: 0 6px; font-size: 12px; white-space: nowrap; }
+      .tab-btn .badge-pill { padding: 1px 5px; font-size: 10px; }
+      .excel-export-group { border-left: none; padding-left: 0; margin-left: 0; width: 100%; }
+      .excel-export-group .btn { flex: 1; justify-content: center; }
+      .drawer-body { padding: 12px; }
+      .drawer-footer .settings-actions { justify-content: stretch; }
+      .drawer-footer .settings-actions .btn { flex: 1; justify-content: center; }
+    }
+    .header-status-mobile-row { display: none; }
+    @media (max-width: 760px) {
+      .brand .header-status-line { display: none; }
+      .header-status-mobile-row {
+        display: flex;
+        order: 2;
+        width: 100%;
+        padding: 3px 8px;
+        background: rgba(255, 255, 255, 0.06);
+        border-radius: 5px;
+      }
+      .nav-tabs { order: 3; }
     }
     .btn:active {
       transform: scale(0.98);
@@ -185,6 +454,7 @@
     .main-content {
       flex: 1;
       overflow-y: auto;
+      overflow-x: hidden;
       padding: 14px 18px;
       background: var(--bg);
     }
@@ -216,6 +486,7 @@
     }
     .badges-group {
       display: flex;
+      flex-wrap: wrap;
       gap: 8px;
       align-items: center;
     }
@@ -564,6 +835,10 @@
       border-bottom: 2px solid var(--border);
       margin-bottom: 12px;
       padding-bottom: 2px;
+      overflow-x: auto;
+      overflow-y: hidden;
+      -webkit-overflow-scrolling: touch;
+      max-width: 100%;
     }
     .analytics-subtab-btn {
       background: none;
@@ -571,6 +846,8 @@
       padding: 7px 14px;
       font-size: 12.5px;
       font-weight: 600;
+      white-space: nowrap;
+      flex-shrink: 0;
       color: #64748b;
       cursor: pointer;
       position: relative;
@@ -1537,33 +1814,42 @@
   <header class="top-navbar">
     <div class="brand">
       <span class="brand-icon">🚀</span>
-      <div>
-        <h1>HỒ SƠ MỘT CỬA · THEO DÕI, TRA CỨU & BÁO CÁO</h1>
-        <div class="subtitle" id="data-source-text">Nguồn: Google Sheets (Dữ liệu Một cửa điện tử)</div>
+      <div style="min-width: 0;">
+        <h1>HỒ SƠ MỘT CỬA</h1>
+        <div class="header-status-line" id="data-source-text" data-state="idle">
+          <span class="status-dot" aria-hidden="true"></span>
+          <span id="header-status-msg">Đang chờ kết nối Google Sheet…</span>
+        </div>
       </div>
     </div>
 
-    <!-- 5 tab chức năng -->
-    <nav class="nav-tabs" role="tablist" aria-label="Chức năng">
+    <!-- Dòng trạng thái toàn chiều ngang trên điện thoại -->
+    <div class="header-status-line header-status-mobile-row" id="data-source-text-mobile" data-state="idle">
+      <span class="status-dot" aria-hidden="true"></span>
+      <span id="header-status-msg-mobile">Đang chờ kết nối Google Sheet…</span>
+    </div>
+
+    <!-- 3 tab chức năng chính -->
+    <nav class="nav-tabs" role="tablist" aria-label="Chức năng chính">
       <button type="button" class="tab-btn active" id="tab-alerts-btn" role="tab" aria-selected="true">
         <span>🚨 Cảnh báo</span>
-        <span class="badge-pill badge-danger" id="nav-alert-count">0</span>
+        <span class="badge-pill badge-danger" id="nav-alert-count" style="display: none;">0</span>
       </button>
       <button type="button" class="tab-btn" id="tab-lookup-btn" role="tab" aria-selected="false">
         <span>🔍 Tra cứu</span>
-        <span class="badge-pill badge-total" id="nav-all-count">0</span>
+        <span class="badge-pill badge-total" id="nav-all-count" style="display: none;">0</span>
       </button>
       <button type="button" class="tab-btn" id="tab-analytics-btn" role="tab" aria-selected="false"><span>📊 Thống kê</span></button>
-      <button type="button" class="tab-btn" id="tab-settings-btn" role="tab" aria-selected="false"><span>⚙️ Cài đặt</span></button>
-      <button type="button" class="tab-btn" id="tab-guide-btn" role="tab" aria-selected="false"><span>📖 Hướng dẫn</span></button>
     </nav>
 
-    <!-- Hành động nhanh: cùng kích thước -->
+    <!-- Hành động nhanh & nút góc phải -->
     <div class="nav-actions">
-      <button type="button" id="btn-refresh" class="btn btn-outline-nav" title="Tải lại dữ liệu từ Google Sheet ngay">🔄 Cập nhật</button>
-      <button type="button" id="btn-open-sheet" class="btn btn-success" title="Mở trang tính Google Sheet">📄 Mở Sheet</button>
-      <button type="button" id="btn-pwa-install" class="btn btn-install" style="display: none;" title="Cài đặt ứng dụng lên máy tính/điện thoại">📲 Cài App PWA</button>
-      <button type="button" id="btn-web-notify-toggle" class="btn btn-secondary btn-sm" title="Bật/Tắt thông báo đẩy trên trình duyệt">🔔 Bật thông báo</button>
+      <button type="button" id="btn-refresh" class="btn btn-outline-nav btn-hide-mobile-label" title="Tải lại dữ liệu từ Google Sheet ngay" aria-label="Cập nhật dữ liệu">🔄<span class="btn-label"> Cập nhật</span></button>
+      <button type="button" id="btn-open-sheet" class="btn btn-success btn-hide-mobile-label" title="Mở trang tính Google Sheet" aria-label="Mở Sheet">📄<span class="btn-label"> Mở Sheet</span></button>
+      <button type="button" id="btn-pwa-install" class="btn btn-install btn-hide-mobile-label" style="display: none;" title="Cài đặt ứng dụng lên máy tính/điện thoại" aria-label="Cài App PWA">📲<span class="btn-label"> Cài App</span></button>
+      <button type="button" id="btn-web-notify-toggle" class="btn btn-secondary btn-sm btn-hide-mobile-label" title="Bật/Tắt thông báo đẩy trên trình duyệt" aria-label="Bật thông báo">🔔<span class="btn-label"> Thông báo</span></button>
+      <button type="button" id="tab-guide-btn" class="btn-nav-icon" title="Hướng dẫn sử dụng" aria-label="Hướng dẫn sử dụng" aria-controls="view-guide" aria-expanded="false">📖</button>
+      <button type="button" id="tab-settings-btn" class="btn-nav-icon" title="Cài đặt hệ thống" aria-label="Cài đặt hệ thống" aria-controls="view-settings" aria-expanded="false">⚙️</button>
     </div>
   </header>
 
@@ -1572,7 +1858,7 @@
     <!-- Cảnh báo nếu chưa cấu hình link sheet -->
     <div id="banner-sheet-missing" class="banner-warning" style="display: none;">
       <div>
-        <b>⚠️ Chưa cấu hình link Google Sheet:</b> Chưa có dữ liệu để theo dõi và tra cứu. Vui lòng chuyển sang tab <b>Cài đặt</b> để dán đường link trang tính.
+        <b>⚠️ Chưa cấu hình link Google Sheet:</b> Chưa có dữ liệu để theo dõi và tra cứu. Bấm nút <b>⚙️</b> ở góc trên để dán đường link trang tính.
       </div>
       <button type="button" id="btn-go-settings-tab" class="btn btn-success btn-sm">⚙️ Mở Cài đặt</button>
     </div>
@@ -1759,12 +2045,24 @@
           <button type="button" id="analytics-btn-last-30" class="btn btn-secondary btn-sm">30 ngày qua</button>
           <button type="button" id="analytics-btn-this-month" class="btn btn-secondary btn-sm">Tháng này</button>
           <button type="button" id="analytics-btn-all-time" class="btn btn-secondary btn-sm">Toàn thời gian</button>
-          <button type="button" id="analytics-btn-export-excel" class="btn btn-success btn-sm" title="Xuất báo cáo thống kê Excel (.xlsx) 6 sheet theo đúng bộ lọc đang chọn">📊 Xuất Excel</button>
+          <div class="excel-export-group" role="group" aria-label="Xuất báo cáo Excel">
+            <button type="button" id="status-detail-export-btn" class="btn btn-outline-success btn-sm" title="Xuất danh sách hồ sơ khớp bộ lọc hiện tại (kèm tổng hợp trạng thái) ra Excel (.xlsx)">📥 Xuất theo bộ lọc</button>
+            <button type="button" id="analytics-btn-export-excel" class="btn btn-success btn-sm" title="Xuất báo cáo thống kê đầy đủ 6 sheet cho toàn bộ hồ sơ (.xlsx), bỏ qua mọi bộ lọc">📊 Xuất toàn bộ</button>
+          </div>
         </div>
       </div>
 
+      <!-- Thông báo khi chưa có dữ liệu (thay vì hiển thị 5 thẻ số 0 gây hiểu nhầm) -->
+      <div id="analytics-empty-banner" class="analytics-empty-banner" style="display: none;">
+        <div>
+          <b id="analytics-empty-title">⏳ Đang chờ kết nối Google Sheet…</b>
+          <div id="analytics-empty-desc" style="font-size: 12px; color: #64748b; margin-top: 2px;">Số liệu thống kê sẽ tự động hiển thị ngay khi tải xong dữ liệu hồ sơ.</div>
+        </div>
+        <button type="button" id="analytics-empty-btn-refresh" class="btn btn-secondary btn-sm">🔄 Tải lại ngay</button>
+      </div>
+
       <!-- Thẻ KPI (bấm để xem danh sách) -->
-      <div class="bento-grid">
+      <div class="bento-grid" id="analytics-kpi-grid">
         <div class="bento-card total" id="bento-card-total" tabindex="0" role="button" title="Bấm để xem danh sách toàn bộ hồ sơ">
           <div class="bento-title"><span>Tổng hồ sơ tiếp nhận</span><span>📦</span></div>
           <div class="bento-value" id="kpi-total-records">0</div>
@@ -2013,7 +2311,6 @@
             <option value="">-- Tất cả Chuyên viên --</option>
           </select>
           <button type="button" id="status-detail-reset-btn" class="btn btn-secondary">Đặt lại</button>
-          <button type="button" id="status-detail-export-btn" class="btn btn-success btn-sm" title="Xuất danh sách hồ sơ đang lọc & tổng hợp trạng thái ra Excel (.xlsx)">📥 Xuất Excel DS lọc</button>
         </div>
 
         <div id="status-detail-col-l-bar" class="status-pills-bar" style="margin-bottom: 10px; padding: 6px 10px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; align-items: center;"></div>
@@ -2048,9 +2345,23 @@
       </div>
     </section>
 
-    <!-- VIEW 4: CÀI ĐẶT HỆ THỐNG -->
-    <section id="view-settings" style="display: none;">
-      <div class="settings-container">
+  </main>
+
+  <!-- DRAWER: CÀI ĐẶT HỆ THỐNG (Tách khỏi màn hình chính) -->
+  <div id="view-settings" class="drawer-overlay" role="dialog" aria-modal="true" aria-labelledby="settings-drawer-title" style="display: none;">
+    <div class="drawer-panel">
+      <div class="drawer-header">
+        <h2 id="settings-drawer-title">⚙️ Cài đặt hệ thống</h2>
+        <button type="button" class="modal-close" data-close-drawer="view-settings" aria-label="Đóng cài đặt">✕</button>
+      </div>
+      <div class="drawer-subnav" role="tablist" aria-label="Nhóm cài đặt">
+        <button type="button" class="settings-subtab-btn active" data-settings-tab="data" role="tab" aria-selected="true">🔗 Dữ liệu</button>
+        <button type="button" class="settings-subtab-btn" data-settings-tab="rules" role="tab" aria-selected="false">⏱️ Quy tắc</button>
+        <button type="button" class="settings-subtab-btn" data-settings-tab="backup" role="tab" aria-selected="false">💾 Sao lưu</button>
+        <button type="button" class="settings-subtab-btn" data-settings-tab="beta" role="tab" aria-selected="false">🧪 Beta</button>
+      </div>
+      <div class="drawer-body">
+        <div class="settings-pane" id="settings-pane-data" data-settings-pane="data" role="tabpanel">
         <!-- 1. Nguồn dữ liệu -->
         <div class="card">
           <div class="card-title"><span>🔗 Nguồn dữ liệu Google Sheets</span></div>
@@ -2159,70 +2470,26 @@
           </div>
           <div id="settings-oauth-msg" class="specialist-editor-msg" role="status" aria-live="polite"></div>
         </div>
-
-        <!-- 1b. Cấu hình vị trí cột dữ liệu -->
-        <div class="card">
-          <div class="card-title" style="justify-content: space-between;">
-            <span>📐 Cấu hình vị trí các Cột dữ liệu (Column Mapping)</span>
-            <div style="display: flex; gap: 8px;">
+        <details class="card col-mapping-details">
+          <summary>
+            <span>📐 Cấu hình vị trí các Cột dữ liệu (nâng cao)</span>
+            <span class="tag tag-neutral" style="font-size: 11px;">Mở rộng</span>
+          </summary>
+          <div style="margin-top: 10px;">
+            <div style="display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 8px;">
               <button type="button" id="btn-auto-detect-cols" class="btn btn-secondary btn-sm" title="Quét tiêu đề sheet và tự khớp cột tương ứng">🔍 Tự động nhận diện cột</button>
               <button type="button" id="btn-reset-cols" class="btn btn-secondary btn-sm" title="Khôi phục thứ tự cột A đến L mặc định">↺ Mặc định A–L</button>
             </div>
+            <div style="font-size: 12px; color: #475569; margin-bottom: 8px;">
+              Tùy biến vị trí cột tương ứng với biểu mẫu xuất dữ liệu. Nếu phần mềm Một Cửa thay đổi thứ tự cột xuất ra, bạn có thể chỉnh lại tại đây mà không cần sửa code.
+            </div>
+            <div id="col-mapping-container" class="col-mapping-grid">
+              <!-- Render động từ app.js -->
+            </div>
           </div>
-          <div style="font-size: 12px; color: #475569; margin-bottom: 8px;">
-            Tùy biến vị trí cột tương ứng với biểu mẫu xuất dữ liệu. Nếu phần mềm Một Cửa thay đổi thứ tự cột xuất ra, bạn có thể chỉnh lại tại đây mà không cần sửa code.
-          </div>
-          <div id="col-mapping-container" class="col-mapping-grid">
-            <!-- Render động từ app.js -->
-          </div>
+        </details>
         </div>
-
-        <!-- 1c. Giám sát quy trình từng bước (Feature flag) -->
-        <div class="card">
-          <div class="card-title" style="justify-content: space-between;">
-            <span>🔬 Giám sát quy trình từng bước & Xác định bước trễ</span>
-            <span class="tag tag-warning" style="font-size: 11px;">Đang phát triển</span>
-          </div>
-          <div class="toggle-switch-container">
-            <div class="toggle-switch-info">
-              <span class="toggle-switch-title">Bật tính năng theo dõi tiến độ từng bước</span>
-              <span class="toggle-switch-desc">Tính toán hồ sơ đang dừng ở bước nào, bước nào bị quá hạn xử lý so với mốc thời gian quy định.</span>
-            </div>
-            <label class="toggle-switch">
-              <input type="checkbox" id="settings-enable-step-tracking">
-              <span class="toggle-slider"></span>
-            </label>
-          </div>
-          <div id="step-tracking-panel" style="display: none;">
-            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
-              <span style="font-size: 12.5px; font-weight: 700; color: #334155;">Danh sách các bước trong quy trình:</span>
-              <div style="display: flex; gap: 8px;">
-                <button type="button" id="btn-default-steps" class="btn btn-secondary btn-xs">↺ Quét lại bước từ Sheet</button>
-                <button type="button" id="btn-add-step" class="btn btn-secondary btn-xs">➕ Thêm bước</button>
-              </div>
-            </div>
-            <div class="steps-table-wrap">
-              <table class="steps-table">
-                <thead>
-                  <tr>
-                    <th style="width: 40px; text-align: center;">STT</th>
-                    <th>Tên bước quy trình</th>
-                    <th style="width: 140px;">Cột Ngày thực tế</th>
-                    <th style="width: 140px;">Cột Hạn xử lý bước</th>
-                    <th style="width: 50px; text-align: center;">Xóa</th>
-                  </tr>
-                </thead>
-                <tbody id="steps-tbody">
-                  <!-- Render động từ app.js -->
-                </tbody>
-              </table>
-            </div>
-            <div class="hint" style="margin-top: 8px;">
-              * Chọn chữ cái cột (ví dụ F, G, M, N...) tương ứng với các cột mốc thời gian của từng bước trong biểu mẫu.
-            </div>
-          </div>
-        </div>
-
+        <div class="settings-pane" id="settings-pane-rules" data-settings-pane="rules" role="tabpanel" hidden>
         <!-- 2. Ngưỡng cảnh báo & cách tính -->
         <div class="card">
           <div class="card-title"><span>⏱️ Ngưỡng cảnh báo, cách tính thời gian & chu kỳ quét</span></div>
@@ -2359,7 +2626,8 @@
           </div>
           <div class="hint">Không chọn trạng thái nào = đối chiếu tất cả trạng thái chưa kết thúc.</div>
         </div>
-
+        </div>
+        <div class="settings-pane" id="settings-pane-backup" data-settings-pane="backup" role="tabpanel" hidden>
         <!-- 5. Sao lưu & Chia sẻ cấu hình (Web) -->
         <div class="card">
           <div class="card-title">
@@ -2376,20 +2644,76 @@
             </label>
           </div>
         </div>
-
-        <!-- 6. Lưu -->
+        </div>
+        <div class="settings-pane" id="settings-pane-beta" data-settings-pane="beta" role="tabpanel" hidden>
+          <div class="beta-banner">
+            <b>🧪 Khu vực tính năng thử nghiệm (Beta):</b> Các mục bên dưới vẫn đang được hoàn thiện. Nếu bảng tính Google Sheet không có sẵn các cột mốc thời gian cho từng bước, khu vực theo dõi bước sẽ để trống.
+          </div>
+        <!-- 1c. Giám sát quy trình từng bước (Feature flag) -->
+        <div class="card">
+          <div class="card-title" style="justify-content: space-between;">
+            <span>🔬 Giám sát quy trình từng bước & Xác định bước trễ</span>
+            <span class="tag tag-beta" style="font-size: 11px;">Beta</span>
+          </div>
+          <div class="toggle-switch-container">
+            <div class="toggle-switch-info">
+              <span class="toggle-switch-title">Bật tính năng theo dõi tiến độ từng bước</span>
+              <span class="toggle-switch-desc">Tính toán hồ sơ đang dừng ở bước nào, bước nào bị quá hạn xử lý so với mốc thời gian quy định.</span>
+            </div>
+            <label class="toggle-switch">
+              <input type="checkbox" id="settings-enable-step-tracking">
+              <span class="toggle-slider"></span>
+            </label>
+          </div>
+          <div id="step-tracking-panel" style="display: none;">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+              <span style="font-size: 12.5px; font-weight: 700; color: #334155;">Danh sách các bước trong quy trình:</span>
+              <div style="display: flex; gap: 8px;">
+                <button type="button" id="btn-default-steps" class="btn btn-secondary btn-xs">↺ Quét lại bước từ Sheet</button>
+                <button type="button" id="btn-add-step" class="btn btn-secondary btn-xs">➕ Thêm bước</button>
+              </div>
+            </div>
+            <div class="steps-table-wrap">
+              <table class="steps-table">
+                <thead>
+                  <tr>
+                    <th style="width: 40px; text-align: center;">STT</th>
+                    <th>Tên bước quy trình</th>
+                    <th style="width: 140px;">Cột Ngày thực tế</th>
+                    <th style="width: 140px;">Cột Hạn xử lý bước</th>
+                    <th style="width: 50px; text-align: center;">Xóa</th>
+                  </tr>
+                </thead>
+                <tbody id="steps-tbody">
+                  <!-- Render động từ app.js -->
+                </tbody>
+              </table>
+            </div>
+            <div class="hint" style="margin-top: 8px;">
+              * Chọn chữ cái cột (ví dụ F, G, M, N...) tương ứng với các cột mốc thời gian của từng bước trong biểu mẫu.
+            </div>
+          </div>
+        </div>
+        </div>
+      </div>
+      <div class="drawer-footer">
         <div class="settings-actions">
           <button type="button" id="settings-test-btn" class="btn btn-secondary btn-lg">🔍 Kiểm tra kết nối</button>
           <button type="button" id="settings-save-btn" class="btn btn-success btn-lg">💾 Lưu & áp dụng ngay</button>
         </div>
         <div id="settings-status-msg" class="settings-msg" role="status" aria-live="polite"></div>
       </div>
-    </section>
+    </div>
+  </div>
 
-    <!-- ============================================================
-         TAB 5: HƯỚNG DẪN SỬ DỤNG HỆ THỐNG (GUIDE VIEW)
-         ============================================================ -->
-    <section id="view-guide" style="display: none;">
+  <!-- DRAWER: HƯỚNG DẪN SỬ DỤNG -->
+  <div id="view-guide" class="drawer-overlay" role="dialog" aria-modal="true" aria-labelledby="guide-drawer-title" style="display: none;">
+    <div class="drawer-panel drawer-wide">
+      <div class="drawer-header">
+        <h2 id="guide-drawer-title">📖 Hướng dẫn sử dụng</h2>
+        <button type="button" class="modal-close" data-close-drawer="view-guide" aria-label="Đóng hướng dẫn">✕</button>
+      </div>
+      <div class="drawer-body">
       <div class="guide-container">
         <!-- Banner đầu trang -->
         <div class="guide-hero">
@@ -2764,8 +3088,9 @@
           </div>
         </div>
       </div>
-    </section>
-  </main>
+      </div>
+    </div>
+  </div>
 
   <!-- Modal Chi Tiết Hồ Sơ -->
   <div id="detail-modal" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="modal-title">

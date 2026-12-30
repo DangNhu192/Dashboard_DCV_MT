@@ -688,11 +688,46 @@ async function checkAndTriggerAlertCore(opts) {
   }
 }
 
+function formatShortTimeVN(isoStr) {
+  if (!isoStr) return "";
+  const d = new Date(isoStr);
+  if (isNaN(d.getTime())) return "";
+  const hh = String(d.getHours()).padStart(2, "0");
+  const mm = String(d.getMinutes()).padStart(2, "0");
+  const now = new Date();
+  const sameDay = d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate();
+  if (sameDay) return `${hh}:${mm}`;
+  const dd = String(d.getDate()).padStart(2, "0");
+  const mo = String(d.getMonth() + 1).padStart(2, "0");
+  return `${dd}/${mo} ${hh}:${mm}`;
+}
+
+function updateHeaderStatusLine(state, text, title) {
+  [
+    ["data-source-text", "header-status-msg"],
+    ["data-source-text-mobile", "header-status-msg-mobile"]
+  ].forEach(([wrapId, msgId]) => {
+    const wrap = document.getElementById(wrapId);
+    const msgEl = document.getElementById(msgId);
+    if (!wrap) return;
+    wrap.setAttribute("data-state", state || "idle");
+    if (msgEl) msgEl.textContent = text;
+    else wrap.textContent = text;
+    if (title !== undefined) wrap.title = title;
+  });
+}
+
 function setRefreshBusy(busy) {
   const btn = document.getElementById("btn-refresh");
-  if (!btn) return;
-  btn.disabled = busy;
-  btn.textContent = busy ? "⏳ Đang tải..." : "🔄 Cập nhật";
+  if (btn) {
+    btn.disabled = busy;
+    btn.innerHTML = busy
+      ? `⏳<span class="btn-label"> Đang tải...</span>`
+      : `🔄<span class="btn-label"> Cập nhật</span>`;
+  }
+  if (busy) {
+    updateHeaderStatusLine("loading", "Đang kết nối Google Sheet…", "Đang đồng bộ dữ liệu mới nhất từ Google Sheet");
+  }
 }
 
 async function refreshNow(opts) {
@@ -728,15 +763,70 @@ function startAutoRefresh() {
 }
 
 // ----------------------------------------------------
-// CHUYỂN TAB
+// CHUYỂN TAB & DRAWER (Cài đặt / Hướng dẫn)
 // ----------------------------------------------------
+function switchSettingsSubtab(tabKey) {
+  const valid = ["data", "rules", "backup", "beta"];
+  const key = valid.includes(tabKey) ? tabKey : "data";
+  document.querySelectorAll(".settings-subtab-btn[data-settings-tab]").forEach((btn) => {
+    const active = btn.getAttribute("data-settings-tab") === key;
+    btn.classList.toggle("active", active);
+    btn.setAttribute("aria-selected", active ? "true" : "false");
+  });
+  document.querySelectorAll(".settings-pane[data-settings-pane]").forEach((pane) => {
+    pane.hidden = pane.getAttribute("data-settings-pane") !== key;
+  });
+}
+
+function openDrawer(id) {
+  const otherId = id === "view-settings" ? "view-guide" : "view-settings";
+  closeDrawer(otherId);
+  const el = document.getElementById(id);
+  if (!el) return;
+  el.style.display = "flex";
+  const triggerBtnId = id === "view-settings" ? "tab-settings-btn" : "tab-guide-btn";
+  const btn = document.getElementById(triggerBtnId);
+  if (btn) {
+    btn.classList.add("active");
+    btn.setAttribute("aria-expanded", "true");
+  }
+  if (id === "view-settings") {
+    loadSettingsIntoForm();
+  } else if (id === "view-guide") {
+    const body = el.querySelector(".drawer-body");
+    if (body) body.scrollTo({ top: 0 });
+  }
+  const closeBtn = el.querySelector("[data-close-drawer]");
+  if (closeBtn) closeBtn.focus();
+}
+
+function closeDrawer(id) {
+  const el = document.getElementById(id);
+  if (el) el.style.display = "none";
+  const triggerBtnId = id === "view-settings" ? "tab-settings-btn" : "tab-guide-btn";
+  const btn = document.getElementById(triggerBtnId);
+  if (btn) {
+    btn.classList.remove("active");
+    btn.setAttribute("aria-expanded", "false");
+  }
+}
+
 function switchTab(targetTab) {
+  if (targetTab === "settings") {
+    openDrawer("view-settings");
+    return;
+  }
+  if (targetTab === "guide") {
+    openDrawer("view-guide");
+    return;
+  }
+  closeDrawer("view-settings");
+  closeDrawer("view-guide");
+
   const tabs = {
     alerts: ["tab-alerts-btn", "view-alerts"],
     lookup: ["tab-lookup-btn", "view-lookup"],
-    analytics: ["tab-analytics-btn", "view-analytics"],
-    settings: ["tab-settings-btn", "view-settings"],
-    guide: ["tab-guide-btn", "view-guide"]
+    analytics: ["tab-analytics-btn", "view-analytics"]
   };
   if (!tabs[targetTab]) targetTab = "alerts";
   Object.keys(tabs).forEach((k) => {
@@ -753,8 +843,6 @@ function switchTab(targetTab) {
 
   if (targetTab === "lookup") renderLookupTable();
   else if (targetTab === "analytics") renderAnalytics();
-  else if (targetTab === "settings") loadSettingsIntoForm();
-  else if (targetTab === "guide") document.querySelector(".main-content").scrollTo({ top: 0 });
   else renderAlertsTable();
 }
 
@@ -1129,6 +1217,34 @@ function renderAnalytics() {
 }
 
 function renderAnalyticsKPIs(filtered) {
+  const emptyBanner = document.getElementById("analytics-empty-banner");
+  const kpiGrid = document.getElementById("analytics-kpi-grid");
+  const hasAnyData = Array.isArray(allDossiers) && allDossiers.length > 0;
+  if (emptyBanner && kpiGrid) {
+    if (!hasAnyData) {
+      emptyBanner.style.display = "flex";
+      kpiGrid.style.display = "none";
+      const titleEl = document.getElementById("analytics-empty-title");
+      const descEl = document.getElementById("analytics-empty-desc");
+      if (!sheetUrl) {
+        if (titleEl) titleEl.textContent = "⚪ Chưa cấu hình liên kết Google Sheet";
+        if (descEl) descEl.textContent = "Bấm nút ⚙️ ở góc trên để dán link Google Sheet và tải dữ liệu hồ sơ.";
+      } else if (lastCheckErrorMsg) {
+        if (titleEl) titleEl.textContent = "🔴 Chưa kết nối được Google Sheet";
+        if (descEl) descEl.textContent = lastCheckErrorMsg;
+      } else if (isChecking) {
+        if (titleEl) titleEl.textContent = "⏳ Đang đồng bộ dữ liệu từ Google Sheet…";
+        if (descEl) descEl.textContent = "Vui lòng đợi trong giây lát.";
+      } else {
+        if (titleEl) titleEl.textContent = "📭 Chưa có dữ liệu hồ sơ";
+        if (descEl) descEl.textContent = "Bấm \"Tải lại ngay\" để lấy dữ liệu mới nhất từ Google Sheet.";
+      }
+      return;
+    }
+    emptyBanner.style.display = "none";
+    kpiGrid.style.display = "";
+  }
+
   const total = filtered.length;
   let onTime = 0, late = 0, processing = 0, near = 0, overdue = 0;
   filtered.forEach((item) => {
@@ -1840,61 +1956,53 @@ function checkMissingSpecialistsBeforeExport(list, proceedFn, opts) {
 }
 
 function runExportAnalyticsExcelNow() {
-  const filtered = getFilteredAnalyticsDossiers();
-  if (!filtered.length) {
-    showToast("Không có dữ liệu thống kê khớp bộ lọc hiện tại để xuất Excel.", "warning");
+  const fullList = Array.isArray(allDossiers) ? allDossiers.slice() : [];
+  if (!fullList.length) {
+    showToast("Chưa có dữ liệu hồ sơ để xuất báo cáo toàn bộ.", "warning");
     return;
   }
   const now = new Date();
-  const hasLocalDetailFilters =
-    analyticsStatusDetailFilter !== "all" ||
-    !!analyticsStatusDetailColL ||
-    !!analyticsStatusDetailDomain ||
-    !!analyticsStatusDetailSpecialist ||
-    !!analyticsStatusDetailSearch;
-
-  let detailList = hasLocalDetailFilters ? getStatusDetailFilteredDossiers(filtered) : filtered.slice();
+  let detailList = fullList.slice();
   if (tableSortState["status-detail"].key && tableSortState["status-detail"].dir) {
     detailList = sortByKey(detailList, tableSortState["status-detail"].dir, (item) => getDossierSortValue(item, tableSortState["status-detail"].key));
   }
 
-  const filterSummary = buildAnalyticsFilterSummary(now, false);
-  const detailFilterSummary = buildAnalyticsFilterSummary(now, hasLocalDetailFilters);
+  const fullSummary = `Ngày xuất: ${HSMC.formatDateTimeVN(now.toISOString())} · Phạm vi: Toàn bộ dữ liệu (không áp dụng bộ lọc)`;
 
   try {
     const sheets = HSMC.buildAnalyticsExcelSheets({
-      filtered,
+      filtered: fullList,
       detailList,
       now,
-      filterSummary,
-      detailFilterSummary,
-      onlyAssigned: analyticsSpecialistOnlyAssigned,
-      selectedSpecialist: analyticsSpecialist,
-      specialistProcFilter: analyticsSpecialistProcFilter,
-      specialistProcSearch: analyticsSpecialistProcSearch,
+      filterSummary: fullSummary,
+      detailFilterSummary: fullSummary,
+      onlyAssigned: false,
+      selectedSpecialist: "",
+      specialistProcFilter: "",
+      specialistProcSearch: "",
       holidaySet: cachedHolidaySet
     });
     const stamp = formatDateToYMD(now);
-    const res = HSMC.downloadXlsx(`Bao_Cao_Thong_Ke_Ho_So_${stamp}.xlsx`, sheets);
-    showToast(`📊 Đã xuất Excel "${res.filename}" (${res.sheetCount} sheet, ${fmtNum(filtered.length)} hồ sơ)!`, "success");
+    const res = HSMC.downloadXlsx(`Bao_Cao_Toan_Bo_Ho_So_${stamp}.xlsx`, sheets);
+    showToast(`📊 Đã xuất toàn bộ "${res.filename}" (${res.sheetCount} sheet, ${fmtNum(fullList.length)} hồ sơ)!`, "success");
   } catch (err) {
     showToast("❌ Lỗi xuất Excel: " + (err && err.message ? err.message : err), "error");
   }
 }
 
 function exportAnalyticsExcel() {
-  const filtered = getFilteredAnalyticsDossiers();
-  if (!filtered.length) {
-    showToast("Không có dữ liệu thống kê khớp bộ lọc hiện tại để xuất Excel.", "warning");
+  const fullList = Array.isArray(allDossiers) ? allDossiers : [];
+  if (!fullList.length) {
+    showToast("Chưa có dữ liệu hồ sơ để xuất báo cáo toàn bộ.", "warning");
     return;
   }
-  checkMissingSpecialistsBeforeExport(filtered, runExportAnalyticsExcelNow);
+  checkMissingSpecialistsBeforeExport(fullList, runExportAnalyticsExcelNow);
 }
 
 function runExportStatusDetailExcelNow() {
   let list = getStatusDetailFilteredDossiers();
   if (!list.length) {
-    showToast("Không có hồ sơ nào trong danh sách lọc hiện tại để xuất Excel.", "warning");
+    showToast("Không có hồ sơ nào khớp bộ lọc hiện tại để xuất Excel.", "warning");
     return;
   }
   if (tableSortState["status-detail"].key && tableSortState["status-detail"].dir) {
@@ -1910,8 +2018,8 @@ function runExportStatusDetailExcelNow() {
       holidaySet: cachedHolidaySet
     });
     const stamp = formatDateToYMD(now);
-    const res = HSMC.downloadXlsx(`Danh_Sach_Ho_So_Loc_${stamp}.xlsx`, sheets);
-    showToast(`📥 Đã xuất Excel "${res.filename}" (${fmtNum(list.length)} hồ sơ + tổng hợp trạng thái)!`, "success");
+    const res = HSMC.downloadXlsx(`Danh_Sach_Theo_Bo_Loc_${stamp}.xlsx`, sheets);
+    showToast(`📥 Đã xuất theo bộ lọc "${res.filename}" (${fmtNum(list.length)} hồ sơ + tổng hợp trạng thái)!`, "success");
   } catch (err) {
     showToast("❌ Lỗi xuất Excel: " + (err && err.message ? err.message : err), "error");
   }
@@ -1920,7 +2028,7 @@ function runExportStatusDetailExcelNow() {
 function exportStatusDetailExcel() {
   const list = getStatusDetailFilteredDossiers();
   if (!list.length) {
-    showToast("Không có hồ sơ nào trong danh sách lọc hiện tại để xuất Excel.", "warning");
+    showToast("Không có hồ sơ nào khớp bộ lọc hiện tại để xuất Excel.", "warning");
     return;
   }
   checkMissingSpecialistsBeforeExport(list, runExportStatusDetailExcelNow);
@@ -2916,17 +3024,35 @@ function loadAllData(callback) {
       errBanner.style.display = "none";
     }
 
+    const hasLoaded = Array.isArray(allDossiers) && allDossiers.length > 0;
     const expired = currentAlerts.filter((a) => a.alertStatus === "HẾT HẠN").length;
     const warning = currentAlerts.length - expired;
-    document.getElementById("badge-expired").textContent = `● Hết hạn: ${fmtNum(expired)}`;
-    document.getElementById("badge-warning").textContent = `▲ Sắp hết hạn: ${fmtNum(warning)}`;
-    document.getElementById("badge-total-alerts").textContent = `Tổng cảnh báo: ${fmtNum(currentAlerts.length)}`;
-    document.getElementById("nav-alert-count").textContent = fmtNum(currentAlerts.length);
-    document.getElementById("nav-all-count").textContent = fmtNum(allDossiers.length);
-    document.getElementById("last-check-text").textContent = `Cập nhật lúc: ${HSMC.formatDateTimeVN(lastCheckTimeIso)}`;
+    document.getElementById("badge-expired").textContent = hasLoaded ? `● Hết hạn: ${fmtNum(expired)}` : "● Hết hạn: —";
+    document.getElementById("badge-warning").textContent = hasLoaded ? `▲ Sắp hết hạn: ${fmtNum(warning)}` : "▲ Sắp hết hạn: —";
+    document.getElementById("badge-total-alerts").textContent = hasLoaded ? `Tổng cảnh báo: ${fmtNum(currentAlerts.length)}` : "Tổng cảnh báo: —";
 
-    const sourceEl = document.getElementById("data-source-text");
-    if (sheetUrl) {
+    const navAlertBadge = document.getElementById("nav-alert-count");
+    const navAllBadge = document.getElementById("nav-all-count");
+    if (navAlertBadge) {
+      navAlertBadge.textContent = fmtNum(currentAlerts.length);
+      navAlertBadge.style.display = hasLoaded ? "inline-flex" : "none";
+    }
+    if (navAllBadge) {
+      navAllBadge.textContent = fmtNum(allDossiers.length);
+      navAllBadge.style.display = hasLoaded ? "inline-flex" : "none";
+    }
+
+    document.getElementById("last-check-text").textContent = lastCheckTimeIso
+      ? `Cập nhật lúc: ${HSMC.formatDateTimeVN(lastCheckTimeIso)}`
+      : (sheetUrl ? "Đang chờ kết nối…" : "Chưa cấu hình Google Sheet");
+
+    const shortTime = formatShortTimeVN(lastCheckTimeIso);
+    if (!sheetUrl) {
+      updateHeaderStatusLine("missing", "Chưa cấu hình Google Sheet", "Bấm ⚙️ để dán liên kết Google Sheet");
+    } else if (data.lastCheckError) {
+      const errTime = shortTime ? ` lúc ${shortTime}` : "";
+      updateHeaderStatusLine("error", `Mất kết nối${errTime} · Bấm Cập nhật`, data.lastCheckError);
+    } else if (allDossiers.length > 0 || lastCheckTimeIso) {
       const id = HSMC.getSheetId(sheetUrl);
       const sheetsList = Array.isArray(selectedSheets) && selectedSheets.length ? selectedSheets : [HSMC.SHEET_NAME];
       const sheetDesc = sheetsList.length === 1
@@ -2935,9 +3061,13 @@ function loadAllData(callback) {
       const assignSummary = lastAssignmentMeta && lastAssignmentMeta.found
         ? ` · Phân công: ${fmtNum(lastAssignmentMeta.matchedDossiers)} HS / ${fmtNum(lastAssignmentMeta.specialistCount)} CV`
         : "";
-      sourceEl.textContent = `Nguồn: Google Sheet ${id ? id.slice(0, 10) + "…" : ""} · ${sheetDesc}${assignSummary} · Bản Web PWA`;
+      const fullTooltip = `Google Sheet ${id ? id.slice(0, 12) + "…" : ""} · ${sheetDesc}${assignSummary}`;
+      const statusMsg = shortTime
+        ? `Kết nối lúc ${shortTime} · ${fmtNum(allDossiers.length)} hồ sơ`
+        : `Đã kết nối · ${fmtNum(allDossiers.length)} hồ sơ`;
+      updateHeaderStatusLine("ok", statusMsg, fullTooltip);
     } else {
-      sourceEl.textContent = "Nguồn: Chưa cấu hình Google Sheets";
+      updateHeaderStatusLine("idle", "Đang chờ kết nối Google Sheet…", "Đang chuẩn bị tải dữ liệu");
     }
 
     const availFieldsForAlerts = (Array.isArray(data.availableFields) && data.availableFields.length)
@@ -2976,14 +3106,14 @@ function updateWebNotificationButton() {
   const btn = document.getElementById("btn-web-notify-toggle");
   if (!btn || !("Notification" in window)) return;
   if (Notification.permission === "granted") {
-    btn.textContent = "🔔 Thông báo: Bật";
-    btn.className = "btn btn-success btn-sm";
+    btn.innerHTML = `🔔<span class="btn-label"> Thông báo: Bật</span>`;
+    btn.className = "btn btn-success btn-sm btn-hide-mobile-label";
   } else if (Notification.permission === "denied") {
-    btn.textContent = "🔕 Thông báo: Đã chặn";
-    btn.className = "btn btn-secondary btn-sm";
+    btn.innerHTML = `🔕<span class="btn-label"> Thông báo: Chặn</span>`;
+    btn.className = "btn btn-secondary btn-sm btn-hide-mobile-label";
   } else {
-    btn.textContent = "🔔 Bật thông báo";
-    btn.className = "btn btn-secondary btn-sm";
+    btn.innerHTML = `🔔<span class="btn-label"> Thông báo</span>`;
+    btn.className = "btn btn-secondary btn-sm btn-hide-mobile-label";
   }
 }
 
@@ -3025,8 +3155,16 @@ document.addEventListener("DOMContentLoaded", () => {
   on("tab-alerts-btn", "click", () => switchTab("alerts"));
   on("tab-lookup-btn", "click", () => switchTab("lookup"));
   on("tab-analytics-btn", "click", () => switchTab("analytics"));
-  on("tab-settings-btn", "click", () => switchTab("settings"));
-  on("tab-guide-btn", "click", () => switchTab("guide"));
+  on("tab-settings-btn", "click", () => {
+    const d = document.getElementById("view-settings");
+    if (d && d.style.display !== "none") closeDrawer("view-settings");
+    else openDrawer("view-settings");
+  });
+  on("tab-guide-btn", "click", () => {
+    const d = document.getElementById("view-guide");
+    if (d && d.style.display !== "none") closeDrawer("view-guide");
+    else openDrawer("view-guide");
+  });
   on("btn-go-settings-tab", "click", () => switchTab("settings"));
   on("btn-error-settings", "click", () => switchTab("settings"));
   if (location.hash === "#settings") switchTab("settings");
@@ -3864,9 +4002,29 @@ document.addEventListener("DOMContentLoaded", () => {
 
   refreshWebGoogleOAuthStatus();
 
+  // Drawer (Cài đặt & Hướng dẫn)
+  document.querySelectorAll("[data-close-drawer]").forEach((b) => {
+    b.addEventListener("click", () => closeDrawer(b.getAttribute("data-close-drawer")));
+  });
+  ["view-settings", "view-guide"].forEach((id) => {
+    const d = document.getElementById(id);
+    if (d) d.addEventListener("click", (e) => {
+      if (e.target.id === id) closeDrawer(id);
+    });
+  });
+  document.querySelectorAll(".settings-subtab-btn[data-settings-tab]").forEach((btn) => {
+    btn.addEventListener("click", () => switchSettingsSubtab(btn.getAttribute("data-settings-tab")));
+  });
+  on("analytics-empty-btn-refresh", "click", async () => {
+    const res = await refreshNow({ notify: false });
+    if (res && res.success) showToast(`Đã cập nhật: ${fmtNum(res.total)} hồ sơ, ${fmtNum(res.count)} cần cảnh báo.`, "success");
+    else if (res && res.error) showToast("Lỗi tải dữ liệu: " + res.error, "error");
+  });
+
   // Modal
   document.querySelectorAll("[data-close-modal]").forEach((b) => b.addEventListener("click", () => closeModal(b.getAttribute("data-close-modal"))));
   const detailModal = document.getElementById("detail-modal");
+  const exportMissingModal = document.getElementById("export-missing-specialist-modal");
   ["detail-modal", "export-missing-specialist-modal"].forEach((id) => {
     const m = document.getElementById(id);
     if (m) m.addEventListener("click", (e) => {
@@ -3875,15 +4033,28 @@ document.addEventListener("DOMContentLoaded", () => {
   });
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
+      const isVisible = (el) => !!el && window.getComputedStyle(el).display !== "none";
       const editor = document.getElementById("modal-specialist-editor");
-      if (detailModal && detailModal.style.display !== "none" && editor && editor.style.display !== "none") {
+      if (isVisible(detailModal) && isVisible(editor)) {
         editor.style.display = "none";
         return;
       }
-      if (detailModal && detailModal.style.display !== "none") {
+      if (isVisible(detailModal)) {
         closeModal("detail-modal");
-      } else {
+        return;
+      }
+      if (isVisible(exportMissingModal)) {
         closeModal("export-missing-specialist-modal");
+        return;
+      }
+      const settingsDrawer = document.getElementById("view-settings");
+      if (isVisible(settingsDrawer)) {
+        closeDrawer("view-settings");
+        return;
+      }
+      const guideDrawer = document.getElementById("view-guide");
+      if (isVisible(guideDrawer)) {
+        closeDrawer("view-guide");
       }
     }
   });
