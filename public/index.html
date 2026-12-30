@@ -2124,6 +2124,10 @@
             </div>
           </div>
           <div class="hint" style="margin-top: 6px;">Nếu giữ mặc định B và C, hệ thống vẫn tự nhận diện tiêu đề "Số hồ sơ"/"Mã hồ sơ" và "Phân công". Để trống tên Sheet nếu muốn tắt đối chiếu phân công.</div>
+          <label style="display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 12.5px; color: #334155; cursor: pointer;">
+            <input type="checkbox" id="settings-auto-sync-missing-codes" checked>
+            <span>Tự động thêm mã hồ sơ còn thiếu từ <b>"Nhập DL"</b> vào Sheet <b>"Phân công"</b> khi làm mới dữ liệu <i>(yêu cầu đã đăng nhập Google OAuth)</i></span>
+          </label>
         </div>
 
         <!-- 1a-3. Kết nối Google OAuth 2.0 (Ghi trực tiếp phân công lên Google Sheets API v4) -->
@@ -2151,6 +2155,7 @@
             <button type="button" id="settings-btn-google-signin" class="btn btn-primary btn-sm">🔐 Đăng nhập Google</button>
             <button type="button" id="settings-btn-google-logout" class="btn btn-secondary btn-sm" style="display: none;">🚪 Đăng xuất Google</button>
             <button type="button" id="settings-btn-google-test" class="btn btn-secondary btn-sm">🔍 Kiểm tra kết nối Sheet API</button>
+            <button type="button" id="settings-btn-sync-missing-codes" class="btn btn-secondary btn-sm">➕ Đồng bộ mã thiếu sang "Phân công"</button>
           </div>
           <div id="settings-oauth-msg" class="specialist-editor-msg" role="status" aria-live="polite"></div>
         </div>

@@ -609,7 +609,7 @@ async function checkAndTriggerAlertCore(opts) {
       "sheetUrl", "lastSheetUrl", "warnPercentMid", "warnPercentLong", "ruleVersion",
       "calcMethod", "selectedFields", "selectedStatuses", "extraHolidays", "autoHolidays",
       "columnMapping", "enableStepTracking", "stepDefinitions", "selectedSheets",
-      "assignmentSheetName", "assignmentCodeCol", "assignmentAssigneeCol"
+      "assignmentSheetName", "assignmentCodeCol", "assignmentAssigneeCol", "autoSyncMissingCodes"
     ]);
     let target = config.sheetUrl || config.lastSheetUrl || "";
     if (!target) {
@@ -643,12 +643,39 @@ async function checkAndTriggerAlertCore(opts) {
       if (!config.columnMapping && detectedMapping) savePayload.columnMapping = detectedMapping;
       await storageSet(savePayload);
 
+      // Tự động thêm mã hồ sơ có ở "Nhập DL" nhưng chưa có ở "Phân công" (nếu bật & đã đăng nhập Google OAuth)
+      let syncedMissing = 0;
+      const autoSyncEnabled = config.autoSyncMissingCodes !== false;
+      const curAssignSheet = config.assignmentSheetName === undefined
+        ? HSMC.ASSIGNMENT_SHEET_NAME
+        : String(config.assignmentSheetName || "").trim();
+      if (autoSyncEnabled && curAssignSheet && googleOAuthClientId && list.length > 0 && typeof HSMC.syncMissingCodesToAssignmentSheet === "function") {
+        try {
+          const st = refreshWebGoogleOAuthStatus();
+          if (st.signedIn && !st.expired) {
+            const syncRes = await HSMC.syncMissingCodesToAssignmentSheet({
+              sheetUrl: target,
+              assignSheetName: curAssignSheet,
+              codeCol: config.assignmentCodeCol || assignCodeColConfig,
+              assigneeCol: config.assignmentAssigneeCol || assignAssigneeColConfig,
+              dossiers: list
+            }, callWebGoogleSheetsApi);
+            if (syncRes && syncRes.addedCount > 0) {
+              syncedMissing = syncRes.addedCount;
+              showToast(`➕ Đã tự động thêm ${fmtNum(syncRes.addedCount)} mã hồ sơ mới vào Sheet "${syncRes.sheetTitle}" (dòng ${syncRes.startRow}–${syncRes.endRow}).`, "success");
+            }
+          }
+        } catch (syncErr) {
+          console.warn("[AutoSyncMissingCodes]", syncErr && syncErr.message ? syncErr.message : syncErr);
+        }
+      }
+
       if (opts.notify && alertRecords.length > 0) {
         const overdue = alertRecords.filter((a) => a.alertStatus === "HẾT HẠN").length;
         const msg = `Có ${overdue} hồ sơ hết hạn và ${alertRecords.length - overdue} hồ sơ sắp hết hạn cần xử lý.`;
         sendWebNotification("🏛️ Cảnh báo hồ sơ Một Cửa", msg);
       }
-      return { success: true, count: alertRecords.length, total: list.length };
+      return { success: true, count: alertRecords.length, total: list.length, syncedMissing };
     } catch (err) {
       await storageSet({ lastCheckError: err.message, lastCheckTime: new Date().toISOString() });
       return { success: false, error: err.message };
@@ -1983,7 +2010,7 @@ function loadSettingsIntoForm() {
     "autoHolidays", "autoHolidaysSource", "availableSheets", "selectedSheets", "customSheets",
     "columnMapping", "enableStepTracking", "stepDefinitions", "sheetHeaders",
     "assignmentSheetName", "assignmentCodeCol", "assignmentAssigneeCol", "assignmentMeta",
-    "googleOAuthClientId"
+    "googleOAuthClientId", "autoSyncMissingCodes"
   ], (data) => {
     let url = data.sheetUrl || data.lastSheetUrl || "";
     if (!url) {
@@ -2041,6 +2068,8 @@ function loadSettingsIntoForm() {
     }
     if (assignCodeEl) assignCodeEl.value = data.assignmentCodeCol || HSMC.DEFAULT_ASSIGNMENT_CONFIG.codeCol;
     if (assignPersonEl) assignPersonEl.value = data.assignmentAssigneeCol || HSMC.DEFAULT_ASSIGNMENT_CONFIG.assigneeCol;
+    const autoSyncEl = document.getElementById("settings-auto-sync-missing-codes");
+    if (autoSyncEl) autoSyncEl.checked = data.autoSyncMissingCodes !== false;
     updateAssignmentStatusBadge(data.assignmentMeta || lastAssignmentMeta);
 
     googleOAuthClientId = data.googleOAuthClientId || "";
@@ -3373,6 +3402,55 @@ document.addEventListener("DOMContentLoaded", () => {
     e.target.value = v;
     assignAssigneeColConfig = v;
     storageSet({ assignmentAssigneeCol: v });
+  });
+  on("settings-auto-sync-missing-codes", "change", (e) => {
+    storageSet({ autoSyncMissingCodes: !!e.target.checked });
+  });
+  on("settings-btn-sync-missing-codes", "click", async () => {
+    const url = (document.getElementById("settings-sheet-url").value || sheetUrl || "").trim();
+    const assignTab = (document.getElementById("settings-assign-sheet").value || assignSheetNameConfig || HSMC.ASSIGNMENT_SHEET_NAME).trim();
+    const codeCol = (document.getElementById("settings-assign-code-col").value || assignCodeColConfig || HSMC.DEFAULT_ASSIGNMENT_CONFIG.codeCol).trim().toUpperCase();
+    const assigneeCol = (document.getElementById("settings-assign-person-col").value || assignAssigneeColConfig || HSMC.DEFAULT_ASSIGNMENT_CONFIG.assigneeCol).trim().toUpperCase();
+    if (!HSMC.isValidSheetUrl(url)) {
+      setSettingsOAuthMsg("❌ Vui lòng nhập đường link Google Sheet hợp lệ trước khi đồng bộ.", "error");
+      return;
+    }
+    const st = refreshWebGoogleOAuthStatus();
+    if (!st.signedIn || st.expired) {
+      setSettingsOAuthMsg("🔒 Vui lòng bấm '🔐 Đăng nhập Google' trước khi đồng bộ mã hồ sơ.", "error");
+      return;
+    }
+    if (!allDossiers || allDossiers.length === 0) {
+      setSettingsOAuthMsg("⚠️ Chưa có dữ liệu hồ sơ từ Sheet \"Nhập DL\". Hãy làm mới dữ liệu trước.", "error");
+      return;
+    }
+    const btn = document.getElementById("settings-btn-sync-missing-codes");
+    if (btn) { btn.disabled = true; btn.textContent = "⏳ Đang đồng bộ..."; }
+    setSettingsOAuthMsg(`⏳ Đang đối chiếu mã hồ sơ thiếu giữa "Nhập DL" và "${assignTab}"...`, "info");
+    try {
+      const res = await HSMC.syncMissingCodesToAssignmentSheet({
+        sheetUrl: url,
+        assignSheetName: assignTab,
+        codeCol,
+        assigneeCol,
+        dossiers: allDossiers
+      }, callWebGoogleSheetsApi);
+      if (res.addedCount > 0) {
+        const msg = `✅ Đã thêm ${fmtNum(res.addedCount)} mã hồ sơ còn thiếu vào Sheet "${res.sheetTitle}" (Cột ${res.codeCol}, dòng ${res.startRow}–${res.endRow}).`;
+        setSettingsOAuthMsg(msg, "success");
+        showToast(msg, "success");
+      } else {
+        const msg = `ℹ️ Tất cả mã hồ sơ từ "Nhập DL" đều đã có trong Sheet "${res.sheetTitle}" (${fmtNum(res.existingCount)} mã).`;
+        setSettingsOAuthMsg(msg, "info");
+        showToast(msg, "info");
+      }
+    } catch (err) {
+      const msg = (err && err.message) ? err.message : String(err);
+      setSettingsOAuthMsg("❌ " + msg, "error");
+      showToast(msg, "error");
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = "➕ Đồng bộ mã thiếu sang \"Phân công\""; }
+    }
   });
   on("settings-google-client-id", "change", (e) => {
     googleOAuthClientId = e.target.value.trim();

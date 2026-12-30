@@ -3825,6 +3825,202 @@
     };
   };
 
+  /**
+   * Tự động đối chiếu và thêm các mã hồ sơ có trong dữ liệu chính (VD: Sheet "Nhập DL")
+   * nhưng chưa có trong Sheet "Phân công" thông qua Google Sheets API v4.
+   * Quy tắc bảo toàn dữ liệu:
+   * - Chỉ ghi duy nhất Cột Mã hồ sơ (mặc định Cột B), TUYỆT ĐỐI không ghi Cột A (giữ nguyên ARRAYFORMULA STT).
+   * - Để trống Cột Chuyên viên (mặc định Cột C) để cán bộ phân công sau.
+   * - Khử trùng lặp theo normalizeDossierCode, giữ nguyên thứ tự xuất hiện.
+   * - Luôn dùng valueInputOption=RAW để tránh formula injection.
+   */
+  HSMC.syncMissingCodesToAssignmentSheet = async function (params, sheetsRequestFn) {
+    params = params || {};
+    const sheetId = params.sheetId || HSMC.getSheetId(params.sheetUrl);
+    if (!sheetId) throw new Error("Chưa cấu hình đường link Google Sheet hợp lệ.");
+
+    const assignSheetName = String(
+      params.assignSheetName === undefined ? HSMC.ASSIGNMENT_SHEET_NAME : params.assignSheetName
+    ).trim();
+    if (!assignSheetName) {
+      throw new Error('Tên Sheet phân công đang để trống. Vui lòng nhập tên Sheet (VD: "Phân công") trong tab Cài đặt.');
+    }
+
+    const sourceDossiers = Array.isArray(params.dossiers) ? params.dossiers : [];
+    const sourceCodes = [];
+    const seenSource = new Set();
+    for (let i = 0; i < sourceDossiers.length; i++) {
+      const d = sourceDossiers[i];
+      const rawCode = typeof d === "string" ? d : (d && d.maHoSo);
+      if (d && typeof d === "object" && d.sheetName && HSMC.isAssignmentSheetName(d.sheetName, assignSheetName)) {
+        continue;
+      }
+      const code = String(rawCode || "").trim();
+      if (!code) continue;
+      const norm = HSMC.normalizeDossierCode(code);
+      if (!norm || seenSource.has(norm)) continue;
+      seenSource.add(norm);
+      sourceCodes.push({ code, norm });
+    }
+
+    if (sourceCodes.length === 0) {
+      return {
+        ok: true,
+        action: "noop",
+        addedCount: 0,
+        addedCodes: [],
+        existingCount: 0,
+        sheetTitle: assignSheetName
+      };
+    }
+
+    // Bước 1: Đọc metadata bảng tính để lấy đúng tên tab và số dòng hiện tại
+    const metaRes = await sheetsRequestFn({
+      method: "GET",
+      path: `/v4/spreadsheets/${encodeURIComponent(sheetId)}?fields=properties.title,sheets.properties(sheetId,title,gridProperties)`
+    });
+    if (!metaRes || !metaRes.ok) {
+      const err = new Error(HSMC.describeGoogleSheetsError(metaRes ? metaRes.status : 0, metaRes ? metaRes.data : null, metaRes ? metaRes.email : ""));
+      err.status = metaRes ? metaRes.status : 0;
+      throw err;
+    }
+
+    const tabProps = resolveAssignmentTabFromMetadata(metaRes.data, assignSheetName);
+    if (!tabProps) {
+      throw new Error(`Không tìm thấy trang tính "${assignSheetName}" trong tệp Google Sheet. Hãy kiểm tra lại tên tab trong tab Cài đặt.`);
+    }
+
+    const resolvedTitle = tabProps.title;
+    const sheetNumericId = tabProps.sheetId;
+    const gridRowCount = (tabProps.gridProperties && Number(tabProps.gridProperties.rowCount)) || 1000;
+    const a1Sheet = HSMC.formatA1SheetName(resolvedTitle);
+
+    const cfgCodeCol = String(params.codeCol || HSMC.DEFAULT_ASSIGNMENT_CONFIG.codeCol).trim().toUpperCase() || "B";
+    const cfgAssigneeCol = String(params.assigneeCol || HSMC.DEFAULT_ASSIGNMENT_CONFIG.assigneeCol).trim().toUpperCase() || "C";
+    const maxColIdx = Math.max(5, HSMC.colLetterToIndex(cfgCodeCol), HSMC.colLetterToIndex(cfgAssigneeCol));
+    const readEndCol = HSMC.indexToColLetter(maxColIdx) || "F";
+
+    // Bước 2: Đọc dữ liệu hiện có của tab "Phân công"
+    const readRange = `${a1Sheet}!A:${readEndCol}`;
+    const valuesRes = await sheetsRequestFn({
+      method: "GET",
+      path: `/v4/spreadsheets/${encodeURIComponent(sheetId)}/values/${encodeURIComponent(readRange)}?majorDimension=ROWS`
+    });
+    if (!valuesRes || !valuesRes.ok) {
+      const err = new Error(HSMC.describeGoogleSheetsError(valuesRes ? valuesRes.status : 0, valuesRes ? valuesRes.data : null, valuesRes ? valuesRes.email : ""));
+      err.status = valuesRes ? valuesRes.status : 0;
+      throw err;
+    }
+
+    const rows = (valuesRes.data && Array.isArray(valuesRes.data.values)) ? valuesRes.data.values : [];
+    const det = HSMC.detectAssignmentHeader(rows);
+    const customCodeIdx = HSMC.colLetterToIndex(cfgCodeCol);
+    const customAssigneeIdx = HSMC.colLetterToIndex(cfgAssigneeCol);
+
+    const useCustomCode = customCodeIdx >= 0 && (cfgCodeCol !== "B" || !det.foundHeader);
+    const useCustomAssignee = customAssigneeIdx >= 0 && (cfgAssigneeCol !== "C" || !det.foundHeader);
+
+    const codeIdx = useCustomCode ? customCodeIdx : det.codeIdx;
+    const assigneeIdx = useCustomAssignee ? customAssigneeIdx : det.assigneeIdx;
+    const codeColLetter = HSMC.indexToColLetter(codeIdx) || "B";
+    const startRow = det.foundHeader ? det.headerRowIdx + 1 : (rows.length > 0 && looksLikeDossierHeader(rows[0]) ? 1 : 0);
+
+    // Bước 3: Thu thập toàn bộ mã hồ sơ đã có và xác định dòng dữ liệu cuối cùng
+    const existingNormSet = new Set();
+    let lastDataRow = startRow;
+    for (let r = startRow; r < rows.length; r++) {
+      const row = rows[r];
+      if (!Array.isArray(row)) continue;
+      const cellCode = codeIdx >= 0 && codeIdx < row.length ? String(row[codeIdx] || "").trim() : "";
+      const cellAssignee = assigneeIdx >= 0 && assigneeIdx < row.length ? String(row[assigneeIdx] || "").trim() : "";
+      if (cellCode || cellAssignee) lastDataRow = r + 1;
+      if (cellCode) {
+        const norm = HSMC.normalizeDossierCode(cellCode);
+        if (norm) existingNormSet.add(norm);
+      }
+    }
+
+    const missingCodes = [];
+    for (let i = 0; i < sourceCodes.length; i++) {
+      if (!existingNormSet.has(sourceCodes[i].norm)) {
+        missingCodes.push(sourceCodes[i].code);
+      }
+    }
+
+    if (missingCodes.length === 0) {
+      return {
+        ok: true,
+        action: "noop",
+        addedCount: 0,
+        addedCodes: [],
+        existingCount: existingNormSet.size,
+        codeCol: codeColLetter,
+        sheetTitle: resolvedTitle,
+        email: metaRes.email || ""
+      };
+    }
+
+    // Bước 4: Mở rộng số dòng nếu thiếu
+    const startAppendRow = Math.max(startRow + 1, lastDataRow + 1);
+    const endAppendRow = startAppendRow + missingCodes.length - 1;
+    if (endAppendRow > gridRowCount && typeof sheetNumericId === "number") {
+      const expandRes = await sheetsRequestFn({
+        method: "POST",
+        path: `/v4/spreadsheets/${encodeURIComponent(sheetId)}:batchUpdate`,
+        body: JSON.stringify({
+          requests: [
+            {
+              appendDimension: {
+                sheetId: sheetNumericId,
+                dimension: "ROWS",
+                length: Math.max(100, endAppendRow - gridRowCount + 20)
+              }
+            }
+          ]
+        })
+      });
+      if (!expandRes || !expandRes.ok) {
+        const err = new Error(HSMC.describeGoogleSheetsError(expandRes ? expandRes.status : 0, expandRes ? expandRes.data : null, expandRes ? expandRes.email : ""));
+        err.status = expandRes ? expandRes.status : 0;
+        throw err;
+      }
+    }
+
+    // Bước 5: Chỉ ghi Cột Mã hồ sơ (mặc định Cột B), giữ nguyên Cột A (ARRAYFORMULA STT) và để trống Cột C
+    const writeRes = await sheetsRequestFn({
+      method: "POST",
+      path: `/v4/spreadsheets/${encodeURIComponent(sheetId)}/values:batchUpdate`,
+      body: JSON.stringify({
+        valueInputOption: "RAW",
+        data: [
+          {
+            range: `${a1Sheet}!${codeColLetter}${startAppendRow}:${codeColLetter}${endAppendRow}`,
+            majorDimension: "ROWS",
+            values: missingCodes.map((c) => [c])
+          }
+        ]
+      })
+    });
+    if (!writeRes || !writeRes.ok) {
+      const err = new Error(HSMC.describeGoogleSheetsError(writeRes ? writeRes.status : 0, writeRes ? writeRes.data : null, writeRes ? writeRes.email : ""));
+      err.status = writeRes ? writeRes.status : 0;
+      throw err;
+    }
+
+    return {
+      ok: true,
+      action: "appended",
+      addedCount: missingCodes.length,
+      addedCodes: missingCodes,
+      startRow: startAppendRow,
+      endRow: endAppendRow,
+      codeCol: codeColLetter,
+      existingCount: existingNormSet.size,
+      sheetTitle: resolvedTitle,
+      email: writeRes.email || metaRes.email || ""
+    };
+  };
+
 
   root.HSMC = HSMC;
   if (typeof module !== "undefined" && module.exports) {
