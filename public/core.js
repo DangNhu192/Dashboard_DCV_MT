@@ -1420,14 +1420,45 @@
     }
 
     // 1b. Google Sheets /edit bootstrap: [21350203,"[idx,0,\"gid\",[{\"1\":[[0,0,\"title\"],[{\"1\":6,\"2\":0,\"9\":hiddenFlag}]...
-    var bootRegex = /\[21350203,"\[\d+,\d+,\\"(\d+)\\",\[{\\"1\\":\[\[0,0,\\"((?:\\\\|[^"\\])+)\\"/g;
+    // Dùng JSON.parse hai lớp để xử lý đúng tên tab có dấu ngoặc kép \", ký tự unicode \u0026 và khoảng trắng tùy ý.
+    var bootStartRegex = /\[21350203,\s*"((?:\\.|[^"\\])*)"/g;
     var bm;
-    while ((bm = bootRegex.exec(html)) !== null) {
-      var tail = html.slice(bm.index, bm.index + 240);
-      var hiddenMatch = tail.match(/{\\"1\\":6,\\"2\\":0,\\"9\\":(\d+)/);
-      var isHidden = hiddenMatch ? hiddenMatch[1] === "1" : undefined;
-      var decodedTitle = bm[2].replace(/\\"/g, '"');
-      addName(decodedTitle, bm[1], isHidden);
+    while ((bm = bootStartRegex.exec(html)) !== null) {
+      try {
+        var outerStr = JSON.parse('"' + bm[1] + '"');
+        var inner = JSON.parse(outerStr);
+        if (Array.isArray(inner) && inner.length >= 4 && (typeof inner[2] === "string" || typeof inner[2] === "number")) {
+          var bGid = String(inner[2]);
+          var metaArr = inner[3];
+          var bTitle = "";
+          var bHidden = undefined;
+          if (Array.isArray(metaArr)) {
+            for (var mi = 0; mi < metaArr.length; mi++) {
+              var entry = metaArr[mi];
+              if (entry && typeof entry === "object" && Array.isArray(entry["1"])) {
+                var innerList = entry["1"];
+                for (var li = 0; li < innerList.length; li++) {
+                  var row = innerList[li];
+                  if (Array.isArray(row) && row.length >= 3 && row[0] === 0 && row[1] === 0 && typeof row[2] === "string") {
+                    bTitle = row[2];
+                  } else if (Array.isArray(row) && row[0] && typeof row[0] === "object" && row[0]["1"] === 6 && row[0]["9"] !== undefined) {
+                    bHidden = Number(row[0]["9"]) === 1;
+                  }
+                }
+              }
+            }
+          }
+          if (bTitle) addName(bTitle, bGid, bHidden);
+        }
+      } catch (e) {
+        // Fallback regex khi payload rút gọn hoặc bị cắt
+        var fm = bm[1].match(/^\[\d+,\s*\d+,\s*\\"(\d+)\\",\s*\[\s*{\s*\\"1\\":\s*\[\[\s*0,\s*0,\s*\\"((?:\\\\|[^"\\])+)\\"/);
+        if (fm) {
+          var tail = bm[1].slice(0, 260);
+          var hm = tail.match(/\\"1\\":6,\\"2\\":0,\\"9\\":(\d+)/);
+          addName(fm[2].replace(/\\"/g, '"'), fm[1], hm ? hm[1] === "1" : undefined);
+        }
+      }
     }
 
     // 2. Google Sheets edit DOM tabs: docs-sheet-tab-caption hoặc docs-sheet-tab-name

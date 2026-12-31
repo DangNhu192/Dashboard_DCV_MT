@@ -2408,7 +2408,8 @@ function loadSettingsIntoForm() {
     "autoHolidays", "autoHolidaysSource", "availableSheets", "selectedSheets", "customSheets",
     "columnMapping", "enableStepTracking", "stepDefinitions", "sheetHeaders",
     "assignmentSheetName", "assignmentCodeCol", "assignmentAssigneeCol", "assignmentMeta",
-    "googleOAuthClientId", "autoSyncMissingCodes", "noResultSheetName", "noResultMeta"
+    "googleOAuthClientId", "autoSyncMissingCodes", "noResultSheetName", "noResultMeta",
+    "allScannedSheets", "hiddenSheets"
   ], (data) => {
     let url = data.sheetUrl || data.lastSheetUrl || "";
     if (!url) {
@@ -2453,7 +2454,16 @@ function loadSettingsIntoForm() {
     // Danh sách Sheet theo dõi
     const availSheets = (data.availableSheets && data.availableSheets.length) ? data.availableSheets : [HSMC.SHEET_NAME];
     const selSheets = (data.selectedSheets && data.selectedSheets.length) ? data.selectedSheets : [HSMC.SHEET_NAME];
-    renderCheckboxList("settings-sheets-container", availSheets, selSheets, "sheet");
+    const savedAssignName = data.assignmentSheetName === undefined ? HSMC.ASSIGNMENT_SHEET_NAME : String(data.assignmentSheetName || "").trim();
+    const savedNrName = data.noResultSheetName === undefined ? HSMC.NO_RESULT_SHEET_NAME : String(data.noResultSheetName || "").trim();
+    renderSheetsChecklist(availSheets, selSheets, {
+      hiddenSheets: data.hiddenSheets || [],
+      allScannedSheets: data.allScannedSheets || [],
+      assignSheetName: savedAssignName,
+      noResultSheetName: savedNrName,
+      assignFound: !!(data.assignmentMeta && data.assignmentMeta.found),
+      noResultFound: !!(data.noResultMeta && data.noResultMeta.found)
+    });
     const customSheetsEl = document.getElementById("settings-custom-sheets");
     if (customSheetsEl && data.customSheets) customSheetsEl.value = data.customSheets;
 
@@ -3103,15 +3113,124 @@ function renderCheckboxList(containerId, allItems, selectedItems, prefix) {
 
 function updateCheckboxCountBadge(badgeId, selectedCount, totalCount) {
   const badge = document.getElementById(badgeId);
-  if (badge) badge.textContent = `${selectedCount}/${totalCount} đã chọn`;
+  if (!badge) return;
+  if (badgeId === "settings-sheet-count-badge") {
+    const container = document.getElementById("settings-sheets-container");
+    const specialCount = container ? container.querySelectorAll("input[type='checkbox']:disabled").length : 0;
+    if (specialCount > 0) {
+      badge.textContent = `${selectedCount}/${totalCount} hồ sơ · +${specialCount} tách riêng`;
+      badge.title = `Tổng cộng ${totalCount + specialCount} trang tính trong Google Sheets (${totalCount} tab hồ sơ + ${specialCount} tab đọc riêng)`;
+      return;
+    }
+    badge.title = "";
+  }
+  badge.textContent = `${selectedCount}/${totalCount} đã chọn`;
+}
+
+function renderSheetsChecklist(dossierSheets, selectedDossierSheets, opts) {
+  const container = document.getElementById("settings-sheets-container");
+  if (!container) return;
+  opts = opts || {};
+  const list = Array.isArray(dossierSheets) ? dossierSheets : [];
+  const selected = Array.isArray(selectedDossierSheets) ? selectedDossierSheets : [];
+  const hiddenSet = new Set(Array.isArray(opts.hiddenSheets) ? opts.hiddenSheets : []);
+  const allScanned = Array.isArray(opts.allScannedSheets) ? opts.allScannedSheets : [];
+  const assignName = String(opts.assignSheetName || "").trim();
+  const nrName = String(opts.noResultSheetName || "").trim();
+
+  // Thu thập các tab đặc biệt (Phân công / Chưa KQ) đã quét thấy để hiển thị rõ đủ tổng số tab của file
+  const specialItems = [];
+  const seenSpecial = new Set();
+  const pushSpecial = (name, role) => {
+    const clean = String(name || "").trim();
+    if (!clean) return;
+    const key = clean.toLowerCase();
+    if (seenSpecial.has(key)) return;
+    seenSpecial.add(key);
+    specialItems.push({ name: clean, role });
+  };
+  allScanned.forEach((s) => {
+    if (assignName && HSMC.isAssignmentSheetName(s, assignName)) pushSpecial(s, "assign");
+    else if (nrName && HSMC.isNoResultSheetName(s, nrName)) pushSpecial(s, "no-result");
+  });
+  if (opts.assignFound && assignName) pushSpecial(assignName, "assign");
+  if (opts.noResultFound && nrName) pushSpecial(nrName, "no-result");
+
+  container.innerHTML = "";
+  if (list.length === 0 && specialItems.length === 0) {
+    container.innerHTML = `<div class="muted" style="padding: 10px;">Chưa có dữ liệu danh mục. Vui lòng bấm "Quét Cấu trúc, Sheet & Trạng thái".</div>`;
+    updateCheckboxCountBadge("settings-sheet-count-badge", 0, 0);
+    return;
+  }
+
+  list.forEach((item) => {
+    const checked = selected.length === 0 || selected.includes(item);
+    const label = document.createElement("label");
+    label.className = "checkbox-item";
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.value = item;
+    cb.checked = checked;
+    cb.dataset.type = "sheet";
+    cb.addEventListener("change", () => {
+      const enabled = container.querySelectorAll("input[type='checkbox']:not(:disabled)");
+      const active = container.querySelectorAll("input[type='checkbox']:not(:disabled):checked");
+      updateCheckboxCountBadge("settings-sheet-count-badge", active.length, enabled.length);
+    });
+    const span = document.createElement("span");
+    span.textContent = item;
+    label.appendChild(cb);
+    label.appendChild(span);
+    if (hiddenSet.has(item)) {
+      const hBadge = document.createElement("span");
+      hBadge.className = "sheet-role-badge role-hidden";
+      hBadge.textContent = "ẩn";
+      hBadge.title = "Trang tính đang ẩn trong Google Sheets";
+      label.appendChild(hBadge);
+    }
+    container.appendChild(label);
+  });
+
+  specialItems.forEach((sp) => {
+    const label = document.createElement("label");
+    label.className = "checkbox-item checkbox-item-special";
+    label.title = sp.role === "assign"
+      ? "Tab được tách riêng để ghép Chuyên viên phụ trách (không gộp vào danh sách hồ sơ chính)"
+      : "Tab được tách riêng cho tab 📎 Chưa KQ (không gộp vào danh sách hồ sơ chính)";
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.value = sp.name;
+    cb.checked = false;
+    cb.disabled = true;
+    cb.dataset.type = "sheet-special";
+    const span = document.createElement("span");
+    span.textContent = sp.name;
+    const roleBadge = document.createElement("span");
+    roleBadge.className = sp.role === "assign" ? "sheet-role-badge" : "sheet-role-badge role-no-result";
+    roleBadge.textContent = sp.role === "assign" ? "Tách riêng · Phân công" : "Tách riêng · Chưa KQ";
+    label.appendChild(cb);
+    label.appendChild(span);
+    if (hiddenSet.has(sp.name)) {
+      const hBadge = document.createElement("span");
+      hBadge.className = "sheet-role-badge role-hidden";
+      hBadge.textContent = "ẩn";
+      label.appendChild(hBadge);
+    }
+    label.appendChild(roleBadge);
+    container.appendChild(label);
+  });
+
+  const enabled = container.querySelectorAll("input[type='checkbox']:not(:disabled)");
+  const active = container.querySelectorAll("input[type='checkbox']:not(:disabled):checked");
+  updateCheckboxCountBadge("settings-sheet-count-badge", active.length, enabled.length);
 }
 
 function getSelectedCheckboxes(containerId) {
-  return Array.from(document.querySelectorAll(`#${containerId} input[type='checkbox']:checked`)).map((cb) => cb.value);
+  return Array.from(document.querySelectorAll(`#${containerId} input[type='checkbox']:not(:disabled):checked`)).map((cb) => cb.value);
 }
 
 function setAllCheckboxes(containerId, badgeId, checked) {
-  const boxes = document.querySelectorAll(`#${containerId} input[type='checkbox']`);
+  const boxes = document.querySelectorAll(`#${containerId} input[type='checkbox']:not(:disabled)`);
   boxes.forEach((cb) => (cb.checked = checked));
   updateCheckboxCountBadge(badgeId, checked ? boxes.length : 0, boxes.length);
 }
@@ -3780,7 +3899,7 @@ document.addEventListener("DOMContentLoaded", () => {
   on("settings-btn-select-all-sheets", "click", () => setAllCheckboxes("settings-sheets-container", "settings-sheet-count-badge", true));
   on("settings-btn-deselect-all-sheets", "click", () => setAllCheckboxes("settings-sheets-container", "settings-sheet-count-badge", false));
   on("settings-btn-select-default-sheet", "click", () => {
-    const boxes = document.querySelectorAll("#settings-sheets-container input[type='checkbox']");
+    const boxes = document.querySelectorAll("#settings-sheets-container input[type='checkbox']:not(:disabled)");
     let n = 0;
     boxes.forEach((cb) => {
       cb.checked = cb.value === HSMC.SHEET_NAME;
@@ -4115,8 +4234,14 @@ document.addEventListener("DOMContentLoaded", () => {
         else activeSheets = [HSMC.SHEET_NAME];
       }
       selectedSheets = activeSheets;
+      const scannedHiddenSheets = Array.isArray(scannedSheets.hiddenSheets) ? scannedSheets.hiddenSheets : [];
 
-      renderCheckboxList("settings-sheets-container", combinedSheets, selectedSheets, "sheet");
+      renderSheetsChecklist(combinedSheets, selectedSheets, {
+        hiddenSheets: scannedHiddenSheets,
+        allScannedSheets: scannedList,
+        assignSheetName,
+        noResultSheetName: nrTabName
+      });
 
       // 2. Tải CSV từ các sheet được chọn để trích xuất metadata
       const sheetsData = await HSMC.fetchMultipleSheetsCSV(url, selectedSheets, webFetchText);
@@ -4237,10 +4362,21 @@ document.addEventListener("DOMContentLoaded", () => {
       renderColumnMappingForm(columnMapping, detectedSheetHeaders);
       renderStepsTable(stepDefinitions, detectedSheetHeaders);
 
+      renderSheetsChecklist(combinedSheets, selectedSheets, {
+        hiddenSheets: scannedHiddenSheets,
+        allScannedSheets: scannedList,
+        assignSheetName,
+        noResultSheetName: nrTabName,
+        assignFound: !!(scannedAssignMeta && scannedAssignMeta.found),
+        noResultFound: !!(scannedNrMeta && scannedNrMeta.found)
+      });
+
       await storageSet({
         sheetUrl: url,
         lastSheetUrl: url,
         availableSheets: combinedSheets,
+        allScannedSheets: scannedList,
+        hiddenSheets: scannedHiddenSheets,
         selectedSheets: selectedSheets,
         availableFields: meta.fields,
         availableStatuses: meta.statuses,
@@ -4250,13 +4386,16 @@ document.addEventListener("DOMContentLoaded", () => {
         assignmentMeta: scannedAssignMeta || null,
         noResultMeta: scannedNrMeta || null
       });
-      const hiddenCount = Array.isArray(scannedSheets.hiddenSheets)
-        ? scannedSheets.hiddenSheets.filter((s) => combinedSheets.includes(s)).length
-        : 0;
-      const hiddenHint = hiddenCount > 0 ? ` (${hiddenCount} ẩn)` : "";
+      const hiddenCount = scannedHiddenSheets.filter((s) => combinedSheets.includes(s)).length;
+      const hiddenHint = hiddenCount > 0 ? `, ${hiddenCount} ẩn` : "";
+      const specialNames = [];
+      if (scannedAssignMeta && scannedAssignMeta.found) specialNames.push(scannedAssignMeta.sheetName || assignSheetName);
+      if (scannedNrMeta && scannedNrMeta.found) specialNames.push(scannedNrMeta.sheetName || nrTabName);
+      const totalTabs = combinedSheets.length + specialNames.length;
+      const specialHint = specialNames.length > 0 ? ` · ${specialNames.length} tách riêng: ${specialNames.join(", ")}` : "";
       const warnSuffix = scanWarnings.length > 0 ? ` · ⚠️ Lưu ý: ${scanWarnings.join("; ")}` : "";
       setSettingsMessage(
-        `✅ Quét xong: ${combinedSheets.length} sheet hồ sơ${hiddenHint} (${selectedSheets.length} chọn), ${meta.fields.length} lĩnh vực (tab Cảnh báo), ${meta.statuses.length} trạng thái (${meta.defaultActiveStatuses.length} đang xử lý — tab Quy tắc), ${fmtNum(meta.totalRows)} dòng${scannedAssignMsg}${scannedNrMsg}${warnSuffix}. Bấm "Lưu & áp dụng ngay" để áp dụng.`,
+        `✅ Quét đủ ${totalTabs} tab (${combinedSheets.length} hồ sơ${hiddenHint}${specialHint}), ${meta.fields.length} lĩnh vực (tab Cảnh báo), ${meta.statuses.length} trạng thái (${meta.defaultActiveStatuses.length} đang xử lý — tab Quy tắc), ${fmtNum(meta.totalRows)} dòng${scannedAssignMsg}${scannedNrMsg}${warnSuffix}. Bấm "Lưu & áp dụng ngay" để áp dụng.`,
         scanWarnings.length > 0 ? "info" : "success"
       );
     } catch (err) {
