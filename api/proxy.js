@@ -57,11 +57,16 @@ module.exports = async (req, res) => {
 
     const text = await fetchRes.text();
 
-    // Kiểm tra xem phản hồi có phải trang đăng nhập Google hay không
-    if (
-      text.includes("<!DOCTYPE") &&
-      (text.includes("accounts.google.com") || text.includes("ServiceLogin") || text.includes("Google Accounts"))
-    ) {
+    // Kiểm tra xem phản hồi có phải trang đăng nhập Google thực sự hay không
+    // (Lưu ý: trang /edit công khai vẫn chứa chuỗi "accounts.google.com"/"ServiceLogin" trong cấu hình thanh công cụ)
+    const finalUrl = String(fetchRes.url || "");
+    const redirectedToLogin = /^https:\/\/accounts\.google\.com\//i.test(finalUrl);
+    const hasSheetData = text.includes("21350203") || text.includes("docs-sheet-tab") || text.includes("items.push(");
+    const looksLikeSignInHtml =
+      /<title[^>]*>[^<]*(?:Sign[- ]in|Đăng nhập|Google Accounts)[^<]*<\/title>/i.test(text) ||
+      (text.includes("<!DOCTYPE") && (text.includes("ServiceLogin") || text.includes("accounts.google.com/v3/signin")) && !hasSheetData);
+
+    if (redirectedToLogin || (!hasSheetData && looksLikeSignInHtml)) {
       return res.status(403).send(
         "Bảng tính Google Sheets chưa được mở quyền xem công khai (Ai có liên kết cũng có thể xem). Vui lòng kiểm tra quyền chia sẻ của Sheet."
       );

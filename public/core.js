@@ -236,7 +236,9 @@
   // Tự động nhận diện trạng thái đang xử lý cần theo dõi hạn (mọi trạng thái quét được NGOẠI TRỪ nhóm kết thúc)
   HSMC.isMonitoredStatusByDefault = function (statusText) {
     if (!statusText) return false;
-    return !HSMC.isFinalStatus(statusText);
+    const trimmed = String(statusText).trim();
+    if (!trimmed || /^[a-f0-9]{24}$/i.test(trimmed)) return false;
+    return !HSMC.isFinalStatus(trimmed);
   };
 
   // Lĩnh vực Cột D cần cảnh báo mặc định
@@ -1350,19 +1352,24 @@
 
   HSMC._sheetGidMap = {};
   HSMC._sheetGidMapById = {};
+  HSMC._sheetHiddenMapById = {};
 
   /**
    * Trích xuất danh sách tên Sheet từ HTML của bảng tính Google Sheets (/htmlview hoặc /edit).
-   * Tự động decode hex/unicode, nhận diện gids, captions và items.push array.
+   * Tự động decode hex/unicode, nhận diện gids (kể cả tab ẩn trong /edit bootstrap 21350203).
    */
   HSMC.parseSheetNamesFromHtml = function (html, sheetId) {
     if (!html || typeof html !== "string") return [];
     var names = [];
-    var seen = new Set();
+    var seen = new Map(); // lower -> canonical name
     var targetGidMap = sheetId
       ? (HSMC._sheetGidMapById[sheetId] = HSMC._sheetGidMapById[sheetId] || {})
       : HSMC._sheetGidMap;
-    var addName = function (raw, gid) {
+    var targetHiddenMap = sheetId
+      ? (HSMC._sheetHiddenMapById[sheetId] = HSMC._sheetHiddenMapById[sheetId] || {})
+      : null;
+
+    var addName = function (raw, gid, isHidden) {
       if (!raw) return;
       var name = HSMC.decodeJsEscapes(String(raw).trim()
         .replace(/&amp;/g, "&")
@@ -1378,15 +1385,27 @@
 
       var lower = name.toLowerCase();
       if (!seen.has(lower)) {
-        seen.add(lower);
+        seen.set(lower, name);
         names.push(name);
         if (gid) {
           targetGidMap[name] = String(gid);
           HSMC._sheetGidMap[name] = String(gid);
         }
-      } else if (gid && !targetGidMap[name]) {
-        targetGidMap[name] = String(gid);
-        HSMC._sheetGidMap[name] = String(gid);
+        if (targetHiddenMap && typeof isHidden === "boolean") {
+          targetHiddenMap[name] = isHidden;
+        }
+      } else {
+        var existingName = seen.get(lower);
+        if (gid && !targetGidMap[existingName]) {
+          targetGidMap[existingName] = String(gid);
+          HSMC._sheetGidMap[existingName] = String(gid);
+        }
+        if (gid && !targetGidMap[name]) {
+          targetGidMap[name] = String(gid);
+        }
+        if (targetHiddenMap && typeof isHidden === "boolean") {
+          targetHiddenMap[existingName] = isHidden;
+        }
       }
     };
 
@@ -1397,7 +1416,18 @@
       var block = pm[1];
       var n = block.match(/name:\s*["']((?:\\.|[^"'\\])+)["']/);
       var g = block.match(/gid:\s*["']?(\d+)["']?/);
-      if (n) addName(n[1], g ? g[1] : null);
+      if (n) addName(n[1], g ? g[1] : null, false);
+    }
+
+    // 1b. Google Sheets /edit bootstrap: [21350203,"[idx,0,\"gid\",[{\"1\":[[0,0,\"title\"],[{\"1\":6,\"2\":0,\"9\":hiddenFlag}]...
+    var bootRegex = /\[21350203,"\[\d+,\d+,\\"(\d+)\\",\[{\\"1\\":\[\[0,0,\\"((?:\\\\|[^"\\])+)\\"/g;
+    var bm;
+    while ((bm = bootRegex.exec(html)) !== null) {
+      var tail = html.slice(bm.index, bm.index + 240);
+      var hiddenMatch = tail.match(/{\\"1\\":6,\\"2\\":0,\\"9\\":(\d+)/);
+      var isHidden = hiddenMatch ? hiddenMatch[1] === "1" : undefined;
+      var decodedTitle = bm[2].replace(/\\"/g, '"');
+      addName(decodedTitle, bm[1], isHidden);
     }
 
     // 2. Google Sheets edit DOM tabs: docs-sheet-tab-caption hoặc docs-sheet-tab-name
@@ -1421,11 +1451,14 @@
       addName(am[1], null);
     }
 
-    // 5. JSON bootstrap / WIZ global data
-    var jsonRegex = /"(?:name|sheetName|sheet_name|title)":\s*"((?:\\.|[^"\\])+)"/gi;
-    var jm;
-    while ((jm = jsonRegex.exec(html)) !== null) {
-      addName(jm[1], null);
+    // 5. Fallback cuối cùng: chỉ dùng JSON key lỏng nếu cả 4 cách chuẩn trên đều không ra kết quả
+    // (tránh lấy nhầm "title"/"name" của biểu đồ, menu, cấu hình Google Sheets)
+    if (names.length === 0) {
+      var jsonRegex = /"(?:sheetName|sheet_name)":\s*"((?:\\.|[^"\\])+)"/gi;
+      var jm;
+      while ((jm = jsonRegex.exec(html)) !== null) {
+        addName(jm[1], null);
+      }
     }
 
     return names;
@@ -1433,7 +1466,7 @@
 
   /**
    * Quét danh sách các Sheet có trong file Google Sheets.
-   * Kết hợp cả /htmlview và /edit để đảm bảo không bỏ sót bất kỳ sheet nào.
+   * Kết hợp cả /htmlview và /edit để lấy đầy đủ cả tab ẩn lẫn gid chính xác.
    */
   HSMC.fetchSheetNames = async function (url, fetchText) {
     if (!url || !String(url).trim()) return [];
@@ -1447,11 +1480,15 @@
 
     var allNames = [];
     var seen = new Set();
+    var permissionDenied = false;
+    var networkError = false;
+    var anyHtmlOk = false;
 
     for (var i = 0; i < candidates.length; i++) {
       try {
         var html = await fetchText(candidates[i]);
         if (html && typeof html === "string" && html.length > 50) {
+          anyHtmlOk = true;
           var names = HSMC.parseSheetNamesFromHtml(html, sheetId);
           names.forEach(function (n) {
             var lower = n.toLowerCase();
@@ -1461,8 +1498,15 @@
             }
           });
         }
-      } catch (e) {}
+      } catch (e) {
+        if (e && e.code === "PERMISSION_DENIED") permissionDenied = true;
+        else networkError = true;
+      }
     }
+    var hiddenMap = (HSMC._sheetHiddenMapById && HSMC._sheetHiddenMapById[sheetId]) || {};
+    allNames.hiddenSheets = allNames.filter(function (n) { return !!hiddenMap[n]; });
+    allNames.permissionDenied = !anyHtmlOk && permissionDenied;
+    allNames.networkError = !anyHtmlOk && networkError;
     return allNames;
   };
 
@@ -1510,8 +1554,48 @@
       throw new Error("Đường link Google Sheet không hợp lệ. Link phải có dạng https://docs.google.com/spreadsheets/d/.../edit");
     }
 
+    var sheetId = HSMC.getSheetId(url);
     var name = sheetName ? String(sheetName).trim() : HSMC.SHEET_NAME;
-    var candidates = HSMC.buildSheetUrls(url, name);
+    var findMapped = function (target) {
+      var gidMap = (HSMC._sheetGidMapById && sheetId && HSMC._sheetGidMapById[sheetId]) || null;
+      if (!gidMap) return null;
+      if (gidMap[target]) return { name: target, gid: gidMap[target] };
+      var normTarget = normalizeViText(target);
+      var keys = Object.keys(gidMap);
+      for (var k = 0; k < keys.length; k++) {
+        if (normalizeViText(keys[k]) === normTarget) return { name: keys[k], gid: gidMap[keys[k]] };
+      }
+      return null;
+    };
+
+    var mapped = findMapped(name);
+    var knownMap = (HSMC._sheetGidMapById && sheetId && HSMC._sheetGidMapById[sheetId]) || null;
+    if (!mapped && (!knownMap || Object.keys(knownMap).length === 0)) {
+      try {
+        await HSMC.fetchSheetNames(url, fetchText);
+        mapped = findMapped(name);
+        knownMap = (HSMC._sheetGidMapById && sheetId && HSMC._sheetGidMapById[sheetId]) || null;
+      } catch (e) {}
+    }
+
+    // Nếu đã đọc được danh sách tab thật có gid nhưng tab yêu cầu không tồn tại -> trả null
+    // (tránh Google Sheets âm thầm trả lại dữ liệu Sheet 1 khi gọi &sheet= sai tên)
+    if (!mapped && knownMap && Object.keys(knownMap).length > 0) {
+      if (normalizeViText(name) !== normalizeViText(HSMC.SHEET_NAME)) {
+        return null;
+      }
+    }
+
+    var candidates;
+    if (mapped && mapped.gid) {
+      var base = "https://docs.google.com/spreadsheets/d/" + sheetId;
+      candidates = [
+        base + "/export?format=csv&gid=" + mapped.gid,
+        base + "/gviz/tq?tqx=out:csv&gid=" + mapped.gid
+      ];
+    } else {
+      candidates = HSMC.buildSheetUrls(url, name);
+    }
     var bestCsv = "";
     var permissionDenied = false;
     var permissionMessage = "";
@@ -1568,6 +1652,7 @@
     var list = Array.isArray(sheetNames) && sheetNames.length > 0 ? sheetNames : [HSMC.SHEET_NAME];
     var results = [];
     var errors = [];
+    var emptySheets = [];
 
     for (var i = 0; i < list.length; i++) {
       var cleanName = String(list[i]).trim();
@@ -1578,7 +1663,11 @@
           var rows = HSMC.parseFullCSV(csv);
           if (rows && rows.length > 0) {
             results.push({ sheetName: cleanName, csvText: csv, rows: rows });
+          } else {
+            emptySheets.push(cleanName);
           }
+        } else {
+          emptySheets.push(cleanName);
         }
       } catch (err) {
         errors.push(cleanName + ": " + err.message);
@@ -1589,8 +1678,10 @@
       if (errors.length > 0) {
         throw new Error("Không thể đọc dữ liệu từ các sheet đã chọn. Chi tiết:\n" + errors.join("\n"));
       }
-      throw new Error("Không thể tải dữ liệu từ bất kỳ trang tính nào trong danh sách.");
+      throw new Error("Không thể tải dữ liệu từ bất kỳ trang tính nào trong danh sách (" + list.join(", ") + ").");
     }
+    results.errors = errors;
+    results.emptySheets = emptySheets;
     return results;
   };
 
@@ -2750,13 +2841,19 @@
     var totalRows = 0;
     var mainHeader = [];
     var mainMapping = null;
+    var mainPickedByHeader = false;
 
-    sheetsData.forEach(function (sheetItem, sIdx) {
-      var rows = sheetItem.rows;
+    sheetsData.forEach(function (sheetItem) {
+      var rows = sheetItem && sheetItem.rows;
       if (!rows || rows.length === 0) return;
-      if (sIdx === 0) mainHeader = rows[0] || [];
+      var headerRow = rows[0] || [];
+      var looksGood = looksLikeDossierHeader(headerRow);
       var meta = HSMC.extractMetadata(rows, customMapping);
-      if (sIdx === 0) mainMapping = meta.mapping;
+      if (!mainMapping || (looksGood && !mainPickedByHeader)) {
+        mainHeader = headerRow;
+        mainMapping = meta.mapping;
+        mainPickedByHeader = looksGood;
+      }
       meta.fields.forEach(function (f) { allFields.add(f); });
       meta.statuses.forEach(function (s) { allStatuses.add(s); });
       totalRows += meta.totalRows;

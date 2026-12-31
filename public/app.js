@@ -3078,7 +3078,7 @@ function renderCheckboxList(containerId, allItems, selectedItems, prefix) {
   const badgeId = prefix === "field" ? "settings-field-count-badge" : prefix === "status" ? "settings-status-count-badge" : "settings-sheet-count-badge";
 
   if (!allItems || allItems.length === 0) {
-    container.innerHTML = `<div class="muted" style="padding: 10px;">Chưa có dữ liệu danh mục. Vui lòng bấm "Quét Lĩnh vực & Trạng thái".</div>`;
+    container.innerHTML = `<div class="muted" style="padding: 10px;">Chưa có dữ liệu danh mục. Vui lòng bấm "Quét Cấu trúc, Sheet & Trạng thái".</div>`;
     updateCheckboxCountBadge(badgeId, 0, 0);
     return;
   }
@@ -3867,7 +3867,7 @@ document.addEventListener("DOMContentLoaded", () => {
         renderStepsTable(stepDefinitions, detectedSheetHeaders);
         showToast("🔍 Đã tự động nhận diện các cột và bước quy trình theo tiêu đề sheet!", "success");
       } else {
-        showToast("Vui lòng bấm 'Quét Lĩnh vực & Trạng thái' trước để đọc tiêu đề cột từ Sheet.", "warning");
+        showToast("Vui lòng bấm 'Quét Cấu trúc, Sheet & Trạng thái' trước để đọc tiêu đề cột từ Sheet.", "warning");
       }
     } finally {
       if (btn) btn.disabled = false;
@@ -4068,15 +4068,26 @@ document.addEventListener("DOMContentLoaded", () => {
       return;
     }
     const btn = document.getElementById("settings-fetch-meta-btn");
-    btn.disabled = true;
-    setSettingsMessage("⏳ Đang quét danh sách Sheet, Cấu trúc cột & Trạng thái...", "info");
+    const origBtnLabel = btn ? btn.textContent : "";
+    if (btn) { btn.disabled = true; btn.textContent = "⏳ Đang quét..."; }
+    setSettingsMessage("⏳ Đang quét danh sách Sheet, Cấu trúc cột, Trạng thái, Phân công & Chưa KQ...", "info");
     try {
-      // 1. Quét danh sách các Sheet trong bảng tính
+      const isSameUrl = !!scannedSheetUrl ? url === scannedSheetUrl : url === sheetUrl;
+
+      // 1. Quét danh sách các Sheet trong bảng tính (gồm cả tab ẩn và gid chuẩn từ /edit)
       let scannedSheets = [];
+      let scanWarnings = [];
       try {
         scannedSheets = await HSMC.fetchSheetNames(url, webFetchText);
       } catch (e) {
         console.warn("Không quét được sheet names tự động:", e);
+      }
+      if (!scannedSheets || scannedSheets.length === 0) {
+        if (scannedSheets && scannedSheets.permissionDenied) {
+          scanWarnings.push("không có quyền đọc danh sách tab (kiểm tra chia sẻ công khai)");
+        } else {
+          scanWarnings.push("không tự quét được danh sách tab");
+        }
       }
 
       const assignSheetInput = document.getElementById("settings-assign-sheet");
@@ -4085,15 +4096,24 @@ document.addEventListener("DOMContentLoaded", () => {
       const nrTabName = nrSheetInput ? nrSheetInput.value.trim() : (noResultSheetNameConfig || HSMC.NO_RESULT_SHEET_NAME);
       const customInput = document.getElementById("settings-custom-sheets");
       const manualSheets = customInput ? customInput.value.split(/[,;\n]+/).map((s) => s.trim()).filter(Boolean) : [];
-      const combinedSheets = Array.from(new Set([HSMC.SHEET_NAME].concat(scannedSheets).concat(manualSheets)))
+      const scannedList = Array.isArray(scannedSheets) ? scannedSheets : [];
+      const baseDefaultSheet = (scannedList.length === 0 || scannedList.some((s) => s.toLowerCase() === HSMC.SHEET_NAME.toLowerCase()))
+        ? [HSMC.SHEET_NAME]
+        : [];
+      const combinedSheets = Array.from(new Set(baseDefaultSheet.concat(scannedList).concat(manualSheets)))
         .filter((s) => s && !HSMC.isAssignmentSheetName(s, assignSheetName) && (!nrTabName || !HSMC.isNoResultSheetName(s, nrTabName)));
       availableSheets = combinedSheets;
 
-      const prevSelectedSheets = getSelectedCheckboxes("settings-sheets-container");
+      const prevSelectedSheets = isSameUrl ? getSelectedCheckboxes("settings-sheets-container") : [];
+      const manualIncluded = manualSheets.filter((s) => combinedSheets.includes(s));
       let activeSheets = prevSelectedSheets.length > 0
-        ? prevSelectedSheets.filter((s) => combinedSheets.includes(s))
-        : [HSMC.SHEET_NAME];
-      if (activeSheets.length === 0) activeSheets = [HSMC.SHEET_NAME];
+        ? Array.from(new Set(prevSelectedSheets.filter((s) => combinedSheets.includes(s)).concat(manualIncluded)))
+        : [];
+      if (activeSheets.length === 0) {
+        if (combinedSheets.includes(HSMC.SHEET_NAME)) activeSheets = [HSMC.SHEET_NAME];
+        else if (combinedSheets.length > 0) activeSheets = [combinedSheets[0]];
+        else activeSheets = [HSMC.SHEET_NAME];
+      }
       selectedSheets = activeSheets;
 
       renderCheckboxList("settings-sheets-container", combinedSheets, selectedSheets, "sheet");
@@ -4101,9 +4121,16 @@ document.addEventListener("DOMContentLoaded", () => {
       // 2. Tải CSV từ các sheet được chọn để trích xuất metadata
       const sheetsData = await HSMC.fetchMultipleSheetsCSV(url, selectedSheets, webFetchText);
       if (!sheetsData || sheetsData.length === 0) throw new Error("Không thể đọc dữ liệu từ các trang tính đã chọn.");
+      if (Array.isArray(sheetsData.errors) && sheetsData.errors.length > 0) {
+        scanWarnings.push(`lỗi tải ${sheetsData.errors.length} sheet (${sheetsData.errors.join("; ")})`);
+      }
+      if (Array.isArray(sheetsData.emptySheets) && sheetsData.emptySheets.length > 0) {
+        scanWarnings.push(`không có dữ liệu ở ${sheetsData.emptySheets.join(", ")}`);
+      }
 
       // 2b. Kiểm tra Sheet Phân công nếu có
       let scannedAssignMsg = "";
+      let scannedAssignMeta = lastAssignmentMeta;
       if (assignSheetName) {
         try {
           const assignData = await HSMC.fetchAssignmentSheetCSV(url, assignSheetName, webFetchText);
@@ -4114,37 +4141,98 @@ document.addEventListener("DOMContentLoaded", () => {
               codeCol: assignCodeEl ? assignCodeEl.value.trim() : "B",
               assigneeCol: assignPersonEl ? assignPersonEl.value.trim() : "C"
             });
-            updateAssignmentStatusBadge({
+            scannedAssignMeta = {
               sheetName: assignData.sheetName,
               found: true,
               uniqueCodes: parsedAssign.uniqueCodes,
               matchedDossiers: parsedAssign.uniqueCodes,
               specialistCount: parsedAssign.specialists.length,
               detectedCols: parsedAssign.detectedCols
-            });
-            scannedAssignMsg = ` · Sheet "${assignData.sheetName}": ${fmtNum(parsedAssign.uniqueCodes)} mã hồ sơ / ${fmtNum(parsedAssign.specialists.length)} chuyên viên`;
+            };
+            lastAssignmentMeta = scannedAssignMeta;
+            updateAssignmentStatusBadge(scannedAssignMeta);
+            scannedAssignMsg = ` · Phân công "${assignData.sheetName}": ${fmtNum(parsedAssign.uniqueCodes)} mã / ${fmtNum(parsedAssign.specialists.length)} CV`;
+          } else {
+            scannedAssignMeta = { sheetName: assignSheetName, found: false, uniqueCodes: 0, matchedDossiers: 0, specialistCount: 0 };
+            lastAssignmentMeta = scannedAssignMeta;
+            updateAssignmentStatusBadge(scannedAssignMeta);
+            scanWarnings.push(`không tìm thấy tab "${assignSheetName}"`);
           }
-        } catch (e) {}
+        } catch (e) {
+          scannedAssignMeta = { sheetName: assignSheetName, found: false, uniqueCodes: 0, matchedDossiers: 0, specialistCount: 0 };
+          lastAssignmentMeta = scannedAssignMeta;
+          updateAssignmentStatusBadge(scannedAssignMeta);
+          scanWarnings.push(`không đọc được tab "${assignSheetName}"`);
+        }
+      } else {
+        scannedAssignMeta = { sheetName: "", found: false, uniqueCodes: 0, matchedDossiers: 0, specialistCount: 0 };
+        lastAssignmentMeta = scannedAssignMeta;
+        updateAssignmentStatusBadge(scannedAssignMeta);
       }
 
-      detectedSheetHeaders = (sheetsData[0] && sheetsData[0].rows && sheetsData[0].rows[0]) || [];
-      const meta = HSMC.extractMultiSheetMetadata(sheetsData);
+      // 2c. Kiểm tra Sheet "Chưa KQ" nếu có
+      let scannedNrMsg = "";
+      let scannedNrMeta = noResultMeta;
+      if (nrTabName) {
+        try {
+          const nrData = await HSMC.fetchNoResultSheetCSV(url, nrTabName, webFetchText);
+          if (nrData && nrData.found) {
+            const rawCount = Array.isArray(nrData.rows) && nrData.rows.length > 1
+              ? nrData.rows.slice(1).filter((r) => Array.isArray(r) && r.some((c) => String(c || "").trim())).length
+              : 0;
+            scannedNrMeta = {
+              sheetName: nrData.sheetName,
+              found: true,
+              totalRaw: rawCount,
+              matchedSpecialists: 0
+            };
+            noResultMeta = scannedNrMeta;
+            updateNoResultStatusBadge(scannedNrMeta);
+            scannedNrMsg = ` · "${nrData.sheetName}": ${fmtNum(rawCount)} dòng`;
+          } else {
+            scannedNrMeta = { sheetName: nrTabName, found: false, totalRaw: 0, matchedSpecialists: 0 };
+            noResultMeta = scannedNrMeta;
+            updateNoResultStatusBadge(scannedNrMeta);
+            scanWarnings.push(`không tìm thấy tab "${nrTabName}"`);
+          }
+        } catch (e) {
+          scannedNrMeta = { sheetName: nrTabName, found: false, totalRaw: 0, matchedSpecialists: 0 };
+          noResultMeta = scannedNrMeta;
+          updateNoResultStatusBadge(scannedNrMeta);
+          scanWarnings.push(`không đọc được tab "${nrTabName}"`);
+        }
+      } else {
+        scannedNrMeta = { sheetName: "", found: false, totalRaw: 0, matchedSpecialists: 0 };
+        noResultMeta = scannedNrMeta;
+        updateNoResultStatusBadge(scannedNrMeta);
+      }
+
+      const keepCustomMapping = columnMappingDirty && isSameUrl && columnMapping && Object.keys(columnMapping).length > 0
+        ? columnMapping
+        : undefined;
+      const meta = HSMC.extractMultiSheetMetadata(sheetsData, keepCustomMapping);
+      detectedSheetHeaders = meta.headers || ((sheetsData[0] && sheetsData[0].rows && sheetsData[0].rows[0]) || []);
       if (!meta.fields.length && !meta.statuses.length) {
-        throw new Error("Không tìm thấy dữ liệu ở Cột Lĩnh vực hoặc Trạng thái.");
+        throw new Error(`Không tìm thấy dữ liệu ở Cột Lĩnh vực hoặc Trạng thái trong (${selectedSheets.join(", ")}). Hãy kiểm tra đúng trang tính dữ liệu hồ sơ.`);
       }
 
       columnMapping = meta.mapping;
-      columnMappingDirty = false;
+      if (!keepCustomMapping) columnMappingDirty = false;
       scannedSheetUrl = url;
       stepDefinitions = meta.detectedSteps;
 
-      const prevFields = getSelectedCheckboxes("settings-fields-container");
-      const prevStatuses = getSelectedCheckboxes("settings-statuses-container");
+      const prevFields = isSameUrl ? getSelectedCheckboxes("settings-fields-container") : [];
+      const prevStatuses = isSameUrl ? getSelectedCheckboxes("settings-statuses-container") : [];
       const keepF = prevFields.filter((f) => meta.fields.includes(f));
+      const defaultFieldsMatch = Array.isArray(HSMC.DEFAULT_SELECTED_FIELDS)
+        ? meta.fields.filter((f) => HSMC.DEFAULT_SELECTED_FIELDS.includes(f))
+        : [];
+      const nextFields = keepF.length ? keepF : (defaultFieldsMatch.length ? defaultFieldsMatch : meta.fields);
       const keepS = prevStatuses.filter((s) => meta.statuses.includes(s));
-      renderCheckboxList("settings-fields-container", meta.fields, keepF.length ? keepF : meta.fields, "field");
-      renderCheckboxList("settings-statuses-container", meta.statuses,
-        keepS.length ? keepS : meta.defaultActiveStatuses, "status");
+      const nextStatuses = keepS.length ? keepS : meta.defaultActiveStatuses;
+
+      renderCheckboxList("settings-fields-container", meta.fields, nextFields, "field");
+      renderCheckboxList("settings-statuses-container", meta.statuses, nextStatuses, "status");
 
       renderColumnMappingForm(columnMapping, detectedSheetHeaders);
       renderStepsTable(stepDefinitions, detectedSheetHeaders);
@@ -4158,13 +4246,23 @@ document.addEventListener("DOMContentLoaded", () => {
         availableStatuses: meta.statuses,
         sheetHeaders: detectedSheetHeaders,
         columnMapping: columnMapping,
-        stepDefinitions: stepDefinitions
+        stepDefinitions: stepDefinitions,
+        assignmentMeta: scannedAssignMeta || null,
+        noResultMeta: scannedNrMeta || null
       });
-      setSettingsMessage(`✅ Quét thành công: ${combinedSheets.length} trang tính (${selectedSheets.length} đang chọn), ${meta.fields.length} lĩnh vực, ${meta.statuses.length} trạng thái (${meta.defaultActiveStatuses.length} đang xử lý) từ ${fmtNum(meta.totalRows)} hồ sơ${scannedAssignMsg}. Bấm "Lưu" để áp dụng.`, "success");
+      const hiddenCount = Array.isArray(scannedSheets.hiddenSheets)
+        ? scannedSheets.hiddenSheets.filter((s) => combinedSheets.includes(s)).length
+        : 0;
+      const hiddenHint = hiddenCount > 0 ? ` (${hiddenCount} ẩn)` : "";
+      const warnSuffix = scanWarnings.length > 0 ? ` · ⚠️ Lưu ý: ${scanWarnings.join("; ")}` : "";
+      setSettingsMessage(
+        `✅ Quét xong: ${combinedSheets.length} sheet hồ sơ${hiddenHint} (${selectedSheets.length} chọn), ${meta.fields.length} lĩnh vực (tab Cảnh báo), ${meta.statuses.length} trạng thái (${meta.defaultActiveStatuses.length} đang xử lý — tab Quy tắc), ${fmtNum(meta.totalRows)} dòng${scannedAssignMsg}${scannedNrMsg}${warnSuffix}. Bấm "Lưu & áp dụng ngay" để áp dụng.`,
+        scanWarnings.length > 0 ? "info" : "success"
+      );
     } catch (err) {
       setSettingsMessage(`❌ Lỗi quét dữ liệu: ${err.message}`, "error");
     } finally {
-      btn.disabled = false;
+      if (btn) { btn.disabled = false; btn.textContent = origBtnLabel || "🔄 Quét Cấu trúc, Sheet & Trạng thái"; }
     }
   });
 
