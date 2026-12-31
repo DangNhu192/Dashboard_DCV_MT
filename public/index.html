@@ -1881,8 +1881,524 @@
       color: #94a3b8;
     }
 
+    /* =====================================================================
+       RESPONSIVE DOSSIER LISTS (Thẻ dữ liệu trên mobile/tablet, tối ưu bảng trên màn hình lớn)
+       Áp dụng riêng cho 3 tab: Cảnh báo, Chưa KQ, Tra cứu
+       ===================================================================== */
+    .mobile-sort-bar {
+      display: none;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 10px;
+      padding: 8px 10px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+    }
+    .mobile-sort-bar label {
+      font-size: 12px;
+      font-weight: 700;
+      color: #475569;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .mobile-sort-bar select.mobile-sort-select {
+      flex: 1;
+      min-width: 0;
+      height: 34px;
+      padding: 0 10px;
+      border: 1px solid #cbd5e1;
+      border-radius: 7px;
+      font-size: 12.5px;
+      font-weight: 600;
+      color: #1e293b;
+      background: #f8fafc;
+    }
+    .mobile-sort-bar select.mobile-sort-select:focus {
+      outline: none;
+      border-color: var(--primary);
+      box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
+      background: #ffffff;
+    }
+
+    /* Tối ưu hiển thị dạng bảng trên màn hình đủ rộng (>= 901px) */
+    .dossier-responsive-table .cell-stt,
+    .dossier-responsive-table .cell-date,
+    .dossier-responsive-table .cell-remain,
+    .dossier-responsive-table .code {
+      font-variant-numeric: tabular-nums;
+    }
+    .dossier-responsive-table th {
+      position: sticky;
+      top: 0;
+      z-index: 2;
+      box-shadow: inset 0 -1px 0 var(--border);
+    }
+    .dossier-responsive-table td {
+      line-height: 1.4;
+    }
+    .dossier-responsive-table .cell-code {
+      white-space: nowrap;
+    }
+    .dossier-responsive-table .cell-code-row {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      flex-wrap: nowrap;
+    }
+    .dossier-responsive-table .cell-code .code-sheet-wrap {
+      margin-top: 3px;
+    }
+    .dossier-responsive-table .cell-proc {
+      min-width: 170px;
+      max-width: 340px;
+      line-height: 1.38;
+      word-break: break-word;
+    }
+    .dossier-responsive-table .cell-citizen {
+      min-width: 165px;
+      max-width: 250px;
+      word-break: break-word;
+    }
+    .dossier-responsive-table .cell-field {
+      min-width: 105px;
+      max-width: 175px;
+      word-break: break-word;
+    }
+    .dossier-responsive-table .cell-spec {
+      white-space: nowrap;
+    }
+    .dossier-responsive-table .cell-action {
+      white-space: nowrap;
+      text-align: center;
+    }
+    .dossier-responsive-table .card-stt-pill {
+      display: none;
+    }
+
+    @media (min-width: 1101px) and (max-width: 1480px) {
+      .dossier-responsive-table th {
+        padding: 8px 7px;
+        font-size: 10.5px;
+        white-space: normal;
+        line-height: 1.25;
+        letter-spacing: 0.2px;
+      }
+      .dossier-responsive-table td {
+        padding: 8px 7px;
+        font-size: 11.5px;
+      }
+      .dossier-responsive-table .code {
+        font-size: 11px;
+        padding: 2px 5px;
+      }
+      .dossier-responsive-table .tag {
+        font-size: 10.5px;
+        padding: 2px 6px;
+        white-space: normal;
+        line-height: 1.25;
+      }
+      .dossier-responsive-table .cell-remain .cell-sub {
+        display: block;
+        white-space: normal;
+        margin-top: 1px;
+      }
+      .dossier-responsive-table .cell-proc {
+        min-width: 140px;
+        max-width: 260px;
+      }
+      .dossier-responsive-table .cell-citizen {
+        min-width: 140px;
+        max-width: 210px;
+      }
+      .dossier-responsive-table .cell-field {
+        min-width: 90px;
+        max-width: 135px;
+      }
+      .dossier-responsive-table .cell-spec {
+        white-space: normal;
+        max-width: 135px;
+      }
+      .dossier-responsive-table .cell-date {
+        font-size: 11px;
+        white-space: normal;
+        max-width: 88px;
+      }
+      .dossier-responsive-table .cell-stt {
+        width: 34px;
+        padding-left: 4px;
+        padding-right: 4px;
+        text-align: center;
+      }
+      .dossier-responsive-table .cell-action {
+        padding-left: 5px;
+        padding-right: 5px;
+      }
+    }
+
+    @media (min-width: 1481px) {
+      .dossier-responsive-table .cell-proc {
+        max-width: 440px;
+      }
+      .dossier-responsive-table .cell-citizen {
+        max-width: 300px;
+      }
+      .dossier-responsive-table .cell-field {
+        max-width: 220px;
+      }
+      .dossier-responsive-table th,
+      .dossier-responsive-table td {
+        padding: 10px 12px;
+      }
+    }
+
+    /* Chuyển thành dạng THẺ DỮ LIỆU trên thiết bị di động, tablet dọc/ngang & màn hình <= 1100px */
+    @media (max-width: 1100px) {
+      .mobile-sort-bar {
+        display: flex;
+      }
+      .table-container.has-responsive-cards {
+        background: transparent;
+        border: none;
+        box-shadow: none;
+        overflow: visible;
+        border-radius: 0;
+      }
+      .table-container.has-responsive-cards > .dossier-responsive-table,
+      .table-container.has-responsive-cards > .dossier-responsive-table > tbody {
+        display: block;
+        width: 100%;
+      }
+      .table-container.has-responsive-cards > .dossier-responsive-table > thead {
+        display: none;
+      }
+      .table-container.has-responsive-cards > .dossier-responsive-table > tbody {
+        display: grid;
+        grid-template-columns: 1fr;
+        gap: 10px;
+      }
+      .table-container.has-responsive-cards > .dossier-responsive-table > tbody > tr.dossier-card {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+        gap: 8px 10px;
+        align-items: start;
+        background: var(--surface);
+        border: 1px solid #e2e8f0;
+        border-left: 4px solid #cbd5e1;
+        border-radius: 12px;
+        padding: 12px 13px;
+        box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06);
+      }
+      .table-container.has-responsive-cards > .dossier-responsive-table > tbody > tr.dossier-card.card-danger {
+        border-left-color: #dc2626;
+      }
+      .table-container.has-responsive-cards > .dossier-responsive-table > tbody > tr.dossier-card.card-warning {
+        border-left-color: #f59e0b;
+      }
+      .table-container.has-responsive-cards > .dossier-responsive-table > tbody > tr.dossier-card.card-info {
+        border-left-color: #0284c7;
+      }
+      .table-container.has-responsive-cards > .dossier-responsive-table > tbody > tr.dossier-card.card-success {
+        border-left-color: #16a34a;
+      }
+      .table-container.has-responsive-cards > .dossier-responsive-table > tbody > tr.dossier-card:hover > td {
+        background: transparent;
+      }
+      .table-container.has-responsive-cards > .dossier-responsive-table > tbody > tr.dossier-card > td {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        padding: 0;
+        border: none;
+        background: transparent;
+        min-width: 0;
+        max-width: none;
+        white-space: normal;
+        font-size: 12.5px;
+        line-height: 1.4;
+        text-align: left;
+        vertical-align: top;
+      }
+      .table-container.has-responsive-cards > .dossier-responsive-table > tbody > tr.dossier-card > td.cell-stt {
+        display: none;
+      }
+      .table-container.has-responsive-cards > .dossier-responsive-table > tbody > tr.dossier-card .card-stt-pill {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-width: 22px;
+        height: 20px;
+        padding: 0 5px;
+        border-radius: 999px;
+        background: #f1f5f9;
+        color: #475569;
+        font-size: 10.5px;
+        font-weight: 700;
+        font-variant-numeric: tabular-nums;
+      }
+      /* Micro-label cho các ô thuộc tính trong lưới 2 cột */
+      .table-container.has-responsive-cards > .dossier-responsive-table > tbody > tr.dossier-card > td[data-label]::before {
+        content: attr(data-label);
+        font-size: 10px;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.35px;
+        color: #64748b;
+        line-height: 1.2;
+      }
+      /* Không hiện micro-label ở header, tiêu đề, người nộp, action */
+      .table-container.has-responsive-cards > .dossier-responsive-table > tbody > tr.dossier-card > td.cell-code::before,
+      .table-container.has-responsive-cards > .dossier-responsive-table > tbody > tr.dossier-card > td.cell-badge-top::before,
+      .table-container.has-responsive-cards > .dossier-responsive-table > tbody > tr.dossier-card > td.cell-proc::before,
+      .table-container.has-responsive-cards > .dossier-responsive-table > tbody > tr.dossier-card > td.cell-remain::before,
+      .table-container.has-responsive-cards > .dossier-responsive-table > tbody > tr.dossier-card > td.cell-action::before {
+        display: none;
+      }
+
+      /* Khu vực Header thẻ: Mã hồ sơ (trái) + Trạng thái nổi bật (phải) */
+      .table-container.has-responsive-cards > .dossier-responsive-table > tbody > tr.dossier-card > td.cell-code {
+        order: 1;
+        grid-column: 1 / 2;
+        align-self: center;
+      }
+      .table-container.has-responsive-cards > .dossier-responsive-table > tbody > tr.dossier-card > td.cell-code .cell-code-row {
+        flex-wrap: nowrap;
+        gap: 4px;
+      }
+      .table-container.has-responsive-cards > .dossier-responsive-table > tbody > tr.dossier-card > td.cell-code .code {
+        font-size: 11.5px;
+        font-weight: 800;
+        padding: 2px 5px;
+        white-space: nowrap;
+        text-align: left;
+      }
+      .table-container.has-responsive-cards > .dossier-responsive-table > tbody > tr.dossier-card > td.cell-code .link-portal {
+        flex: 0 0 auto;
+      }
+      .table-container.has-responsive-cards > .dossier-responsive-table > tbody > tr.dossier-card > td.cell-badge-top {
+        order: 2;
+        grid-column: 2 / 3;
+        align-items: flex-end;
+        text-align: right;
+        align-self: center;
+      }
+      .table-container.has-responsive-cards > .dossier-responsive-table > tbody > tr.dossier-card > td.cell-badge-top .tag {
+        white-space: nowrap;
+        font-size: 10.5px;
+        padding: 2px 7px;
+        text-align: right;
+      }
+      /* Dòng nhấn mạnh thời gian còn lại (tab Cảnh báo) */
+      .table-container.has-responsive-cards > .dossier-responsive-table > tbody > tr.dossier-card > td.cell-remain {
+        order: 3;
+        grid-column: 1 / -1;
+        flex-direction: row;
+        flex-wrap: wrap;
+        align-items: baseline;
+        gap: 4px 6px;
+        padding: 6px 9px;
+        border-radius: 7px;
+        background: #f8fafc;
+        border: 1px solid #e2e8f0;
+        font-size: 12.5px;
+      }
+      .table-container.has-responsive-cards > .dossier-responsive-table > tbody > tr.dossier-card.card-danger > td.cell-remain {
+        background: #fef2f2;
+        border-color: #fecaca;
+      }
+      .table-container.has-responsive-cards > .dossier-responsive-table > tbody > tr.dossier-card.card-warning > td.cell-remain {
+        background: #fffbeb;
+        border-color: #fde68a;
+      }
+      /* Tên thủ tục hành chính */
+      .table-container.has-responsive-cards > .dossier-responsive-table > tbody > tr.dossier-card > td.cell-proc {
+        order: 4;
+        grid-column: 1 / -1;
+        font-size: 13px;
+        font-weight: 600;
+        color: #0f172a;
+        line-height: 1.42;
+      }
+      /* Khối Chủ hồ sơ / Người nộp / SĐT / VPDT */
+      .table-container.has-responsive-cards > .dossier-responsive-table > tbody > tr.dossier-card > td.cell-citizen {
+        order: 5;
+        grid-column: 1 / -1;
+        padding: 8px 10px;
+        border-radius: 8px;
+        background: #f8fafc;
+        border: 1px solid #e2e8f0;
+        gap: 3px;
+      }
+      .table-container.has-responsive-cards > .dossier-responsive-table > tbody > tr.dossier-card > td.cell-citizen .link-vpdt {
+        margin-top: 6px;
+        min-height: 36px;
+        padding: 6px 12px;
+        font-size: 12px;
+        border-radius: 7px;
+      }
+      /* Lưới thông tin 2 cột */
+      .table-container.has-responsive-cards > .dossier-responsive-table > tbody > tr.dossier-card > td.cell-field { order: 6; }
+      .table-container.has-responsive-cards > .dossier-responsive-table > tbody > tr.dossier-card > td.cell-spec { order: 7; }
+      .table-container.has-responsive-cards > .dossier-responsive-table > tbody > tr.dossier-card > td.cell-status { order: 8; }
+      .table-container.has-responsive-cards > .dossier-responsive-table > tbody > tr.dossier-card > td.cell-date { order: 9; }
+      .table-container.has-responsive-cards > .dossier-responsive-table > tbody > tr.dossier-card > td.cell-step { order: 10; grid-column: 1 / -1; }
+      .table-container.has-responsive-cards > .dossier-responsive-table > tbody > tr.dossier-card > td.cell-field,
+      .table-container.has-responsive-cards > .dossier-responsive-table > tbody > tr.dossier-card > td.cell-spec,
+      .table-container.has-responsive-cards > .dossier-responsive-table > tbody > tr.dossier-card > td.cell-status,
+      .table-container.has-responsive-cards > .dossier-responsive-table > tbody > tr.dossier-card > td.cell-date,
+      .table-container.has-responsive-cards > .dossier-responsive-table > tbody > tr.dossier-card > td.cell-step {
+        align-items: flex-start;
+      }
+      .table-container.has-responsive-cards > .dossier-responsive-table > tbody > tr.dossier-card > td.cell-spec .tag,
+      .table-container.has-responsive-cards > .dossier-responsive-table > tbody > tr.dossier-card > td.cell-status .tag,
+      .table-container.has-responsive-cards > .dossier-responsive-table > tbody > tr.dossier-card > td.cell-step .tag {
+        white-space: normal;
+        line-height: 1.3;
+      }
+      /* Chân thẻ: nút Hành động lớn dễ chạm */
+      .table-container.has-responsive-cards > .dossier-responsive-table > tbody > tr.dossier-card > td.cell-action {
+        order: 20;
+        grid-column: 1 / -1;
+        margin-top: 2px;
+        padding-top: 9px;
+        border-top: 1px dashed #e2e8f0;
+        flex-direction: row;
+        gap: 8px;
+      }
+      .table-container.has-responsive-cards > .dossier-responsive-table > tbody > tr.dossier-card > td.cell-action .btn-view-detail {
+        flex: 1;
+        min-height: 38px;
+        font-size: 12.5px;
+        font-weight: 700;
+        justify-content: center;
+        border-radius: 8px;
+      }
+      /* Khi trống hoặc phân trang trên mobile */
+      .table-container.has-responsive-cards > .empty-state {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        padding: 28px 16px;
+      }
+      .table-container.has-responsive-cards > .pagination-bar {
+        margin-top: 10px;
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        padding: 8px 10px;
+        box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+      }
+      .table-container.has-responsive-cards > .pagination-bar .btn {
+        min-height: 36px;
+      }
+      /* Tối ưu thanh lọc & nút bấm trên <= 1100px */
+      .toolbar {
+        padding: 10px;
+        gap: 8px;
+      }
+      .search-input-wrap {
+        min-width: 0;
+        flex: 1 1 100%;
+      }
+      select.filter-select {
+        max-width: none;
+        flex: 1 1 160px;
+      }
+    }
+
+    /* Tablet & màn hình nhỏ (640px - 1100px): lưới 2 thẻ/hàng tận dụng tốt diện tích */
+    @media (min-width: 640px) and (max-width: 1100px) {
+      .table-container.has-responsive-cards > .dossier-responsive-table > tbody {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 12px;
+      }
+      .table-container.has-responsive-cards > .dossier-responsive-table > tbody > tr.dossier-card {
+        align-content: start;
+        height: 100%;
+      }
+      .table-container.has-responsive-cards > .dossier-responsive-table > tbody > tr.dossier-card > td.cell-code,
+      .table-container.has-responsive-cards > .dossier-responsive-table > tbody > tr.dossier-card > td.cell-badge-top {
+        grid-column: span 1;
+      }
+      .table-container.has-responsive-cards > .dossier-responsive-table > tbody > tr.dossier-card > td.cell-code {
+        grid-column: 1 / -1;
+        margin-bottom: -2px;
+      }
+      .table-container.has-responsive-cards > .dossier-responsive-table > tbody > tr.dossier-card > td.cell-badge-top {
+        grid-column: 1 / -1;
+        align-items: flex-start;
+        text-align: left;
+      }
+      .table-container.has-responsive-cards > .dossier-responsive-table > tbody > tr.dossier-card > td.cell-action {
+        align-self: end;
+      }
+    }
+    @media (min-width: 820px) and (max-width: 1100px) {
+      .table-container.has-responsive-cards > .dossier-responsive-table > tbody > tr.dossier-card > td.cell-code {
+        grid-column: 1 / 2;
+        margin-bottom: 0;
+      }
+      .table-container.has-responsive-cards > .dossier-responsive-table > tbody > tr.dossier-card > td.cell-badge-top {
+        grid-column: 2 / 3;
+        align-items: flex-end;
+        text-align: right;
+      }
+    }
+
+    /* Điện thoại nhỏ (<= 639px): tinh chỉnh bộ lọc & khoảng cách gọn gàng */
+    @media (max-width: 639px) {
+      .main-content {
+        padding: 10px 12px;
+      }
+      .summary-bar {
+        gap: 6px;
+        margin-bottom: 10px;
+      }
+      .toolbar .seg-group {
+        width: 100%;
+        display: flex;
+      }
+      .toolbar .seg-group .seg-btn {
+        flex: 1;
+        justify-content: center;
+        padding: 0 6px;
+        font-size: 11.5px;
+      }
+      .toolbar .toolbar-actions {
+        width: 100%;
+      }
+      .toolbar .toolbar-actions .btn {
+        flex: 1;
+        min-height: 34px;
+        justify-content: center;
+      }
+      #view-lookup .toolbar select.filter-select {
+        flex: 1 1 calc(50% - 4px);
+        min-width: 0;
+        font-size: 12px;
+        padding: 0 6px;
+      }
+      #view-lookup .toolbar #btn-reset-filters {
+        flex: 1 1 100%;
+        min-height: 34px;
+        justify-content: center;
+      }
+    }
+    @media (max-width: 390px) {
+      .table-container.has-responsive-cards > .dossier-responsive-table > tbody > tr.dossier-card > td.cell-code,
+      .table-container.has-responsive-cards > .dossier-responsive-table > tbody > tr.dossier-card > td.cell-badge-top {
+        grid-column: 1 / -1;
+        align-items: flex-start;
+        text-align: left;
+      }
+      #view-lookup .toolbar select.filter-select {
+        flex: 1 1 100%;
+      }
+    }
+
     @media print {
-      .top-navbar, .analytics-toolbar, .analytics-subnav, .viz-card-head .btn { display: none !important; }
+      .top-navbar, .analytics-toolbar, .analytics-subnav, .viz-card-head .btn, .mobile-sort-bar { display: none !important; }
       body { height: auto; overflow: visible; }
       .main-content { overflow: visible; }
     }
@@ -2002,8 +2518,23 @@
         </div>
       </details>
 
-      <div class="table-container">
-        <table>
+      <div class="mobile-sort-bar">
+        <label for="alerts-mobile-sort">↕ Sắp xếp:</label>
+        <select id="alerts-mobile-sort" class="mobile-sort-select" data-sort-table="alerts" aria-label="Sắp xếp danh sách cảnh báo">
+          <option value="">Mặc định (hạn gấp trước)</option>
+          <option value="remainingDays:asc">Còn lại (ít → nhiều)</option>
+          <option value="remainingDays:desc">Còn lại (nhiều → ít)</option>
+          <option value="ngayHenTra:asc">Hẹn trả (sớm → muộn)</option>
+          <option value="ngayHenTra:desc">Hẹn trả (muộn → sớm)</option>
+          <option value="alertStatus:asc">Mức cảnh báo</option>
+          <option value="chuyenVien:asc">Chuyên viên (A → Z)</option>
+          <option value="tenLinhVuc:asc">Lĩnh vực (A → Z)</option>
+          <option value="maHoSo:asc">Mã hồ sơ (A → Z)</option>
+        </select>
+      </div>
+
+      <div class="table-container has-responsive-cards">
+        <table id="alerts-table" class="dossier-responsive-table">
           <thead>
             <tr>
               <th class="sortable" data-sort-table="alerts" data-sort-key="maHoSo" data-sort-default="asc" tabindex="0" aria-sort="none">Mã hồ sơ <span class="sort-icon" aria-hidden="true">⇅</span></th>
@@ -2014,7 +2545,7 @@
               <th class="sortable" data-sort-table="alerts" data-sort-key="chuyenVien" data-sort-default="asc" tabindex="0" aria-sort="none">Chuyên viên <span class="sort-icon" aria-hidden="true">⇅</span></th>
               <th class="sortable" data-sort-table="alerts" data-sort-key="tenThuTuc" data-sort-default="asc" tabindex="0" aria-sort="none">Tên thủ tục hành chính <span class="sort-icon" aria-hidden="true">⇅</span></th>
               <th class="sortable" data-sort-table="alerts" data-sort-key="ngayHenTra" data-sort-default="asc" tabindex="0" aria-sort="none">Hẹn trả <span class="sort-icon" aria-hidden="true">⇅</span></th>
-              <th>Hành động</th>
+              <th class="center">Hành động</th>
             </tr>
           </thead>
           <tbody id="alerts-tbody">
@@ -2057,8 +2588,22 @@
         </div>
       </div>
 
-      <div class="table-container">
-        <table>
+      <div class="mobile-sort-bar">
+        <label for="nr-mobile-sort">↕ Sắp xếp:</label>
+        <select id="nr-mobile-sort" class="mobile-sort-select" data-sort-table="no-result" aria-label="Sắp xếp danh sách Chưa KQ">
+          <option value="">Mặc định (thứ tự Sheet)</option>
+          <option value="chuyenVien:asc">Chuyên viên (A → Z)</option>
+          <option value="ngayHenTra:asc">Hẹn trả (sớm → muộn)</option>
+          <option value="ngayHenTra:desc">Hẹn trả (muộn → sớm)</option>
+          <option value="citizen:asc">Chủ hồ sơ (A → Z)</option>
+          <option value="tenLinhVuc:asc">Lĩnh vực (A → Z)</option>
+          <option value="trangThaiHoSo:asc">Trạng thái (A → Z)</option>
+          <option value="maHoSo:asc">Mã hồ sơ (A → Z)</option>
+        </select>
+      </div>
+
+      <div class="table-container has-responsive-cards">
+        <table id="nr-table" class="dossier-responsive-table">
           <thead>
             <tr>
               <th style="width: 44px;">STT</th>
@@ -2131,8 +2676,23 @@
         <div id="lookup-count-text" style="font-size: 12.5px; font-weight: 600; color: #475569;">Đang hiển thị 0 hồ sơ</div>
       </div>
 
-      <div class="table-container">
-        <table>
+      <div class="mobile-sort-bar">
+        <label for="lookup-mobile-sort">↕ Sắp xếp:</label>
+        <select id="lookup-mobile-sort" class="mobile-sort-select" data-sort-table="lookup" aria-label="Sắp xếp kết quả tra cứu">
+          <option value="">Mặc định (thứ tự Sheet)</option>
+          <option value="ngayHenTra:asc">Hẹn trả (sớm → muộn)</option>
+          <option value="ngayHenTra:desc">Hẹn trả (muộn → sớm)</option>
+          <option value="formulaStatus:asc">Tiến độ quy trình</option>
+          <option value="chuyenVien:asc">Chuyên viên (A → Z)</option>
+          <option value="tenLinhVuc:asc">Lĩnh vực (A → Z)</option>
+          <option value="trangThaiHoSo:asc">Trạng thái (A → Z)</option>
+          <option value="citizen:asc">Người nộp (A → Z)</option>
+          <option value="maHoSo:asc">Mã hồ sơ (A → Z)</option>
+        </select>
+      </div>
+
+      <div class="table-container has-responsive-cards">
+        <table id="lookup-table" class="dossier-responsive-table">
           <thead>
             <tr>
               <th style="width: 50px;">STT</th>
@@ -2145,7 +2705,7 @@
               <th class="sortable" data-sort-table="lookup" data-sort-key="trangThaiHoSo" data-sort-default="asc" tabindex="0" aria-sort="none">Trạng thái <span class="sort-icon" aria-hidden="true">⇅</span></th>
               <th id="th-lookup-step" class="sortable" data-sort-table="lookup" data-sort-key="currentStep" data-sort-default="asc" tabindex="0" aria-sort="none" style="display: none;">Bước quy trình <span class="sort-icon" aria-hidden="true">⇅</span></th>
               <th class="sortable" data-sort-table="lookup" data-sort-key="formulaStatus" data-sort-default="asc" tabindex="0" aria-sort="none">Tiến độ quy trình <span class="sort-icon" aria-hidden="true">⇅</span></th>
-              <th>Chi tiết</th>
+              <th class="center">Chi tiết</th>
             </tr>
           </thead>
           <tbody id="lookup-tbody">

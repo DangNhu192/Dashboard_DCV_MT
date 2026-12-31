@@ -202,6 +202,26 @@ function updateSortHeadersUI(tableId) {
     const icon = th.querySelector(".sort-icon");
     if (icon) icon.textContent = !active ? "⇅" : st.dir === "asc" ? "▲" : "▼";
   });
+  const mobileSel = document.querySelector(`select.mobile-sort-select[data-sort-table="${tableId}"]`);
+  if (mobileSel) {
+    const val = st.key && st.dir ? `${st.key}:${st.dir}` : "";
+    if (Array.from(mobileSel.options).some((o) => o.value === val)) {
+      mobileSel.value = val;
+    } else if (!val) {
+      mobileSel.value = "";
+    }
+  }
+}
+
+function applyDirectTableSort(tableId, key, dir) {
+  const st = tableSortState[tableId];
+  if (!st) return;
+  st.key = key || null;
+  st.dir = key && (dir === "asc" || dir === "desc") ? dir : null;
+  updateSortHeadersUI(tableId);
+  if (tableId === "alerts") renderAlertsTable();
+  else if (tableId === "no-result") renderNoResultTable();
+  else if (tableId === "lookup") { lookupPage = 1; renderLookupTable(); }
 }
 
 function toggleTableSort(tableId, key, defaultDir) {
@@ -220,6 +240,7 @@ function toggleTableSort(tableId, key, defaultDir) {
   }
   updateSortHeadersUI(tableId);
   if (tableId === "alerts") renderAlertsTable();
+  else if (tableId === "no-result") renderNoResultTable();
   else if (tableId === "lookup") { lookupPage = 1; renderLookupTable(); }
   else if (tableId === "domain") renderDomainSummaryTable(getFilteredAnalyticsDossiers());
   else if (tableId === "matrix") renderMatrixTable(getFilteredAnalyticsDossiers());
@@ -993,16 +1014,17 @@ function renderAlertsTable() {
     const remainHtml = dl.tone === "muted"
       ? `<span class="muted">${escapeHtml(dl.text)}</span>`
       : `<span class="${remainCls} font-semibold">${escapeHtml(dl.text)}</span>${remainSub}`;
-    return `<tr>
-      <td><button type="button" class="code" data-code="${escapeHtml(item.maHoSo)}">${escapeHtml(item.maHoSo)}</button> <a href="${escapeHtml(HSMC.buildDossierSearchUrl(item.maHoSo))}" target="_blank" rel="noopener noreferrer" class="link-portal" title="Mở trực tiếp trên Một Cửa điện tử">🌐</a>${item.sheetName ? `<div class="cell-sub" style="margin-top: 2px;"><span class="code-pill" style="font-size: 10px; background: #f1f5f9; color: #475569;" title="Trang tính nguồn">📑 ${escapeHtml(item.sheetName)}</span></div>` : ""}</td>
-      <td>${isOverdue ? `<span class="tag tag-danger">🔴 HẾT HẠN</span>` : `<span class="tag tag-warning">🟡 SẮP HẾT HẠN</span>`}</td>
-      <td>${getStatusBadge(item.trangThaiHoSo)}</td>
-      <td>${remainHtml}</td>
-      <td>${escapeHtml(item.tenLinhVuc || "---")}</td>
-      <td>${renderSpecialistBadgeHtml(item, false)}</td>
+    const cardTone = isOverdue ? "card-danger" : "card-warning";
+    return `<tr class="dossier-card ${cardTone}">
+      <td class="cell-code"><div class="cell-code-row"><button type="button" class="code" data-code="${escapeHtml(item.maHoSo)}">${escapeHtml(item.maHoSo)}</button><a href="${escapeHtml(HSMC.buildDossierSearchUrl(item.maHoSo))}" target="_blank" rel="noopener noreferrer" class="link-portal" title="Mở trực tiếp trên Một Cửa điện tử">🌐</a></div>${item.sheetName ? `<div class="cell-sub code-sheet-wrap"><span class="code-pill" style="font-size: 10px; background: #f1f5f9; color: #475569;" title="Trang tính nguồn">📑 ${escapeHtml(item.sheetName)}</span></div>` : ""}</td>
+      <td class="cell-badge-top">${isOverdue ? `<span class="tag tag-danger">🔴 HẾT HẠN</span>` : `<span class="tag tag-warning">🟡 SẮP HẾT HẠN</span>`}</td>
+      <td class="cell-status" data-label="Trạng thái (Cột L)">${getStatusBadge(item.trangThaiHoSo)}</td>
+      <td class="cell-remain" data-label="Còn lại">${remainHtml}</td>
+      <td class="cell-field" data-label="Lĩnh vực">${escapeHtml(item.tenLinhVuc || "---")}</td>
+      <td class="cell-spec" data-label="Chuyên viên">${renderSpecialistBadgeHtml(item, false)}</td>
       <td class="cell-proc" title="${escapeHtml(item.tenThuTuc)}">${escapeHtml(item.tenThuTuc || "---")}</td>
-      <td class="cell-date">${escapeHtml(item.ngayHenTra || "---")}</td>
-      <td><button type="button" class="btn btn-secondary btn-xs btn-view-detail" data-code="${escapeHtml(item.maHoSo)}">🔍 Xem</button></td>
+      <td class="cell-date" data-label="Hẹn trả">${escapeHtml(item.ngayHenTra || "---")}</td>
+      <td class="cell-action"><button type="button" class="btn btn-secondary btn-xs btn-view-detail" data-code="${escapeHtml(item.maHoSo)}">🔍 Xem</button></td>
     </tr>`;
   });
   tbody.innerHTML = html.join("");
@@ -1163,16 +1185,16 @@ function renderNoResultTable() {
     const vpdtHtml = vpdtUrl
       ? `<div><a href="${escapeHtml(vpdtUrl)}" target="_blank" rel="noopener noreferrer" class="link-vpdt" title="Tra cứu văn bản trên VPDT Đồng Tháp theo: ${escapeHtml(owner || submitter)}">📄 Tra cứu VPDT</a></div>`
       : "";
-    return `<tr>
+    return `<tr class="dossier-card card-info">
       <td class="cell-stt">${idx + 1}</td>
-      <td><button type="button" class="code" data-code="${escapeHtml(item.maHoSo)}" data-no-result="1">${escapeHtml(item.maHoSo)}</button> <a href="${escapeHtml(procUrl)}" target="_blank" rel="noopener noreferrer" class="link-portal" title="Mở xử lý hồ sơ trên Một Cửa điện tử (/processing)">🌐</a></td>
-      <td>${mainOwnerHtml}${subSubmitterHtml}${phoneHtml}${vpdtHtml}</td>
+      <td class="cell-code"><div class="cell-code-row"><span class="card-stt-pill">#${idx + 1}</span><button type="button" class="code" data-code="${escapeHtml(item.maHoSo)}" data-no-result="1">${escapeHtml(item.maHoSo)}</button><a href="${escapeHtml(procUrl)}" target="_blank" rel="noopener noreferrer" class="link-portal" title="Mở xử lý hồ sơ trên Một Cửa điện tử (/processing)">🌐</a></div></td>
+      <td class="cell-citizen" data-label="Chủ HS / Người nộp">${mainOwnerHtml}${subSubmitterHtml}${phoneHtml}${vpdtHtml}</td>
       <td class="cell-proc" title="${escapeHtml(item.tenThuTuc)}">${escapeHtml(item.tenThuTuc || "---")}</td>
-      <td>${escapeHtml(item.tenLinhVuc || "---")}</td>
-      <td>${renderSpecialistBadgeHtml(item, false)}</td>
-      <td>${getStatusBadge(item.trangThaiHoSo)}</td>
-      <td class="cell-date">${escapeHtml(item.ngayHenTra || "---")}</td>
-      <td class="center"><button type="button" class="btn btn-secondary btn-xs btn-view-detail" data-code="${escapeHtml(item.maHoSo)}" data-no-result="1">🔍 Xem</button></td>
+      <td class="cell-field" data-label="Lĩnh vực">${escapeHtml(item.tenLinhVuc || "---")}</td>
+      <td class="cell-spec" data-label="Chuyên viên">${renderSpecialistBadgeHtml(item, false)}</td>
+      <td class="cell-badge-top" data-label="Trạng thái (Cột L)">${getStatusBadge(item.trangThaiHoSo)}</td>
+      <td class="cell-date" data-label="Hẹn trả">${escapeHtml(item.ngayHenTra || "---")}</td>
+      <td class="cell-action"><button type="button" class="btn btn-secondary btn-xs btn-view-detail" data-code="${escapeHtml(item.maHoSo)}" data-no-result="1">🔍 Xem</button></td>
     </tr>`;
   }).join("");
 }
@@ -1351,20 +1373,25 @@ function renderLookupTable() {
       : "";
     const phone = item.soDienThoai ? `<div class="cell-sub">📞 ${escapeHtml(item.soDienThoai)}</div>` : "";
     const stepTd = enableStepTracking
-      ? `<td>${item.currentStep ? `<span class="tag ${item.delayedStep ? 'tag-danger' : 'tag-info'}">${escapeHtml(item.currentStep)}${item.delayedStep ? ` <span title="Trễ ở ${escapeHtml(item.delayedStep)}">⚠️</span>` : ''}</span>` : '---'}</td>`
+      ? `<td class="cell-step" data-label="Bước quy trình">${item.currentStep ? `<span class="tag ${item.delayedStep ? 'tag-danger' : 'tag-info'}">${escapeHtml(item.currentStep)}${item.delayedStep ? ` <span title="Trễ ở ${escapeHtml(item.delayedStep)}">⚠️</span>` : ''}</span>` : '---'}</td>`
       : "";
-    return `<tr>
+    let cardTone = "";
+    if (item.formulaStatus === HSMC.PROGRESS.OVERDUE) cardTone = "card-danger";
+    else if (item.formulaStatus === HSMC.PROGRESS.NEAR || item.formulaStatus === HSMC.PROGRESS.LATE) cardTone = "card-warning";
+    else if (item.formulaStatus === HSMC.PROGRESS.ON_TIME || item.formulaStatus === HSMC.PROGRESS.EARLY) cardTone = "card-success";
+    else if (item.formulaStatus === HSMC.PROGRESS.IN_PROGRESS) cardTone = "card-info";
+    return `<tr class="dossier-card ${cardTone}">
       <td class="cell-stt">${startIdx + i + 1}</td>
-      <td><button type="button" class="code" data-code="${escapeHtml(item.maHoSo)}">${escapeHtml(item.maHoSo)}</button> <a href="${escapeHtml(HSMC.buildDossierSearchUrl(item.maHoSo))}" target="_blank" rel="noopener noreferrer" class="link-portal" title="Mở trực tiếp trên Một Cửa điện tử">🌐</a></td>
-      <td><b>${escapeHtml(citizen)}</b>${ownerSub}${phone}</td>
+      <td class="cell-code"><div class="cell-code-row"><span class="card-stt-pill">#${startIdx + i + 1}</span><button type="button" class="code" data-code="${escapeHtml(item.maHoSo)}">${escapeHtml(item.maHoSo)}</button><a href="${escapeHtml(HSMC.buildDossierSearchUrl(item.maHoSo))}" target="_blank" rel="noopener noreferrer" class="link-portal" title="Mở trực tiếp trên Một Cửa điện tử">🌐</a></div></td>
+      <td class="cell-citizen" data-label="Người nộp / SĐT"><b>${escapeHtml(citizen)}</b>${ownerSub}${phone}</td>
       <td class="cell-proc" title="${escapeHtml(item.tenThuTuc)}">${escapeHtml(item.tenThuTuc || "---")}</td>
-      <td>${escapeHtml(item.tenLinhVuc || "---")}</td>
-      <td>${renderSpecialistBadgeHtml(item, false)}</td>
-      <td class="cell-date">${escapeHtml(item.ngayHenTra || "---")}</td>
-      <td>${getStatusBadge(item.trangThaiHoSo)}</td>
+      <td class="cell-field" data-label="Lĩnh vực">${escapeHtml(item.tenLinhVuc || "---")}</td>
+      <td class="cell-spec" data-label="Chuyên viên">${renderSpecialistBadgeHtml(item, false)}</td>
+      <td class="cell-date" data-label="Hẹn trả">${escapeHtml(item.ngayHenTra || "---")}</td>
+      <td class="cell-status" data-label="Trạng thái">${getStatusBadge(item.trangThaiHoSo)}</td>
       ${stepTd}
-      <td>${getStatusBadge(item.formulaStatus)}</td>
-      <td><button type="button" class="btn btn-secondary btn-xs btn-view-detail" data-code="${escapeHtml(item.maHoSo)}">Chi tiết</button></td>
+      <td class="cell-badge-top" data-label="Tiến độ">${getStatusBadge(item.formulaStatus)}</td>
+      <td class="cell-action"><button type="button" class="btn btn-secondary btn-xs btn-view-detail" data-code="${escapeHtml(item.maHoSo)}">Chi tiết</button></td>
     </tr>`;
   }).join("");
 }
@@ -3723,6 +3750,17 @@ document.addEventListener("DOMContentLoaded", () => {
         e.target.click();
       }
     }
+  });
+  document.querySelector(".main-content").addEventListener("change", (e) => {
+    const sel = e.target.closest("select.mobile-sort-select[data-sort-table]");
+    if (!sel) return;
+    const val = String(sel.value || "");
+    if (!val) {
+      applyDirectTableSort(sel.dataset.sortTable, null, null);
+      return;
+    }
+    const [key, dir] = val.split(":");
+    applyDirectTableSort(sel.dataset.sortTable, key, dir || "asc");
   });
 
   // Hướng dẫn
