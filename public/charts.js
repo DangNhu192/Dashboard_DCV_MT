@@ -572,9 +572,9 @@
       return c;
     }
 
-    const W = Math.max(320, ctx.width || 520);
-    const H = 240;
-    const M = { t: 22, r: 12, b: 30, l: 46 };
+    const W = Math.max(280, Math.round(ctx.width || 520));
+    const H = 220;
+    const M = { t: 22, r: 10, b: 28, l: 42 };
     const plotW = W - M.l - M.r;
     const plotH = H - M.t - M.b;
     const maxV = Math.max(...buckets.map((b) => b.total));
@@ -636,9 +636,9 @@
       return c;
     }
 
-    const W = Math.max(320, ctx.width || 520);
-    const H = 240;
-    const M = { t: 22, r: 16, b: 30, l: 46 };
+    const W = Math.max(280, Math.round(ctx.width || 520));
+    const H = 220;
+    const M = { t: 22, r: 12, b: 28, l: 42 };
     const plotW = W - M.l - M.r;
     const plotH = H - M.t - M.b;
     const svgEl = s("svg", { viewBox: `0 0 ${W} ${H}`, width: "100%", height: H, role: "img", "aria-label": `Tỷ lệ đúng hạn theo ${unit}` });

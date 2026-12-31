@@ -222,6 +222,7 @@ function applyDirectTableSort(tableId, key, dir) {
   if (tableId === "alerts") renderAlertsTable();
   else if (tableId === "no-result") renderNoResultTable();
   else if (tableId === "lookup") { lookupPage = 1; renderLookupTable(); }
+  else if (tableId === "status-detail") { analyticsStatusDetailPage = 1; renderStatusDetailTable(); }
 }
 
 function toggleTableSort(tableId, key, defaultDir) {
@@ -1590,14 +1591,14 @@ function renderDomainSummaryTable(filtered) {
   const rows = domains.map((domain, idx) => {
     const n = counts[domain];
     const p = total ? (n / total) * 100 : 0;
-    return `<tr>
+    return `<tr class="analytics-card-row">
       <td class="cell-stt">${idx + 1}</td>
-      <td><b>${escapeHtml(domain)}</b></td>
-      <td class="num"><span class="stat-cell-clickable" ${drillAttrs("all", "", domain)} title="Xem danh sách hồ sơ">${fmtNum(n)}</span></td>
-      <td><div class="visual-bar-wrap"><div class="visual-bar-track"><div class="visual-bar-fill" style="width:${Math.min(100, Math.max(1, p))}%"></div></div><span class="visual-bar-text">${p.toFixed(1).replace(".", ",")}%</span></div></td>
+      <td class="cell-card-title"><span class="card-stt-pill">#${idx + 1}</span><b>${escapeHtml(domain)}</b></td>
+      <td class="num cell-card-total" data-label="Số lượng"><span class="stat-cell-clickable" ${drillAttrs("all", "", domain)} title="Xem danh sách hồ sơ">${fmtNum(n)}</span></td>
+      <td class="cell-card-bar" data-label="Tỷ lệ"><div class="visual-bar-wrap"><div class="visual-bar-track"><div class="visual-bar-fill" style="width:${Math.min(100, Math.max(1, p))}%"></div></div><span class="visual-bar-text">${p.toFixed(1).replace(".", ",")}%</span></div></td>
     </tr>`;
   });
-  rows.push(`<tr class="row-total"><td></td><td>TỔNG CỘNG</td><td class="num total">${fmtNum(total)}</td><td><span class="visual-bar-text">100%</span></td></tr>`);
+  rows.push(`<tr class="row-total analytics-card-row"><td class="cell-stt"></td><td class="cell-card-title">TỔNG CỘNG</td><td class="num total cell-card-total" data-label="Tổng số">${fmtNum(total)}</td><td class="cell-card-bar" data-label="Tỷ lệ"><span class="visual-bar-text">100%</span></td></tr>`);
   tbody.innerHTML = rows.join("");
 }
 
@@ -1699,13 +1700,13 @@ function renderProcedureDetailTable(filtered) {
   ];
   tbody.innerHTML = procs.map((p, idx) => {
     const st = stats[p];
-    return `<tr>
+    return `<tr class="analytics-card-row">
       <td class="cell-stt">${idx + 1}</td>
-      <td class="cell-proc-wide" title="${escapeHtml(p)}"><b>${escapeHtml(p)}</b></td>
-      <td class="num"><span class="stat-cell-clickable" ${drillAttrs("all", p, "")}>${fmtNum(st.total)}</span></td>
+      <td class="cell-proc-wide cell-card-title" title="${escapeHtml(p)}"><span class="card-stt-pill">#${idx + 1}</span><b>${escapeHtml(p)}</b></td>
+      <td class="num cell-card-total" data-label="Tổng"><span class="stat-cell-clickable" ${drillAttrs("all", p, "")}>${fmtNum(st.total)}</span></td>
       ${cols.map(([k, key, cls]) => st[k] > 0
-        ? `<td class="center"><span class="stat-cell-clickable tag ${cls}" ${drillAttrs(key, p, "")}>${fmtNum(st[k])}</span></td>`
-        : `<td class="center muted">-</td>`).join("")}
+        ? `<td class="center cell-card-stat" data-label="${escapeHtml(key)}"><span class="stat-cell-clickable tag ${cls}" ${drillAttrs(key, p, "")}><span class="mobile-chip-label">${escapeHtml(key)}: </span>${fmtNum(st[k])}</span></td>`
+        : `<td class="center muted cell-card-stat is-zero-cell" data-label="${escapeHtml(key)}">-</td>`).join("")}
     </tr>`;
   }).join("");
 }
@@ -1800,32 +1801,33 @@ function renderSpecialistSummaryTable(filtered) {
       ? `<span class="muted">—</span>`
       : `<span class="tag ${rate >= 95 ? "tag-success" : rate >= 80 ? "tag-warning" : "tag-danger"}">${rate.toFixed(1).replace(".", ",")}%</span>`;
     const isNonSpec = HSMC.isNonSpecialistLabel(spec);
-    return `<tr>
+    return `<tr class="analytics-card-row">
       <td class="cell-stt">${idx + 1}</td>
-      <td>
+      <td class="cell-card-title">
+        <span class="card-stt-pill">#${idx + 1}</span>
         <button type="button" class="code" data-filter-specialist-proc="${escapeHtml(spec)}" title="Bấm để lọc bảng Thủ tục theo chuyên viên này" style="text-align: left; font-family: inherit; font-weight: 700; ${isNonSpec ? "color: #64748b;" : ""}">
           ${isNonSpec ? "⚪" : "👤"} ${escapeHtml(spec)}
         </button>
       </td>
-      <td class="num"><span class="stat-cell-clickable" ${drillAttrs("all", "", "", spec)} title="Xem danh sách hồ sơ của ${escapeHtml(spec)}">${fmtNum(st.total)}</span></td>
-      <td><div class="visual-bar-wrap"><div class="visual-bar-track"><div class="visual-bar-fill" style="width:${Math.min(100, Math.max(1, p))}%"></div></div><span class="visual-bar-text">${p.toFixed(1).replace(".", ",")}%</span></div></td>
+      <td class="num cell-card-total" data-label="Tổng"><span class="stat-cell-clickable" ${drillAttrs("all", "", "", spec)} title="Xem danh sách hồ sơ của ${escapeHtml(spec)}">${fmtNum(st.total)}</span></td>
+      <td class="cell-card-bar" data-label="Tỷ trọng"><div class="visual-bar-wrap"><div class="visual-bar-track"><div class="visual-bar-fill" style="width:${Math.min(100, Math.max(1, p))}%"></div></div><span class="visual-bar-text">${p.toFixed(1).replace(".", ",")}%</span></div></td>
       ${cols.map(([k, key, cls]) => st[k] > 0
-        ? `<td class="center"><span class="stat-cell-clickable tag ${cls}" ${drillAttrs(key, "", "", spec)} title="Xem danh sách">${fmtNum(st[k])}</span></td>`
-        : `<td class="center muted">-</td>`).join("")}
-      <td class="center">${rateHtml}</td>
+        ? `<td class="center cell-card-stat" data-label="${escapeHtml(key)}"><span class="stat-cell-clickable tag ${cls}" ${drillAttrs(key, "", "", spec)} title="Xem danh sách"><span class="mobile-chip-label">${escapeHtml(key)}: </span>${fmtNum(st[k])}</span></td>`
+        : `<td class="center muted cell-card-stat is-zero-cell" data-label="${escapeHtml(key)}">-</td>`).join("")}
+      <td class="center cell-card-rate" data-label="Đúng hạn %">${rateHtml}</td>
     </tr>`;
   });
 
   const grandRate = getRate(totals);
-  rows.push(`<tr class="row-total">
-    <td></td>
-    <td>TỔNG CỘNG</td>
-    <td class="num total"><span class="stat-cell-clickable" ${drillAttrs("all", "", "", "")}>${fmtNum(totals.total)}</span></td>
-    <td><span class="visual-bar-text">100%</span></td>
+  rows.push(`<tr class="row-total analytics-card-row">
+    <td class="cell-stt"></td>
+    <td class="cell-card-title">TỔNG CỘNG</td>
+    <td class="num total cell-card-total" data-label="Tổng số"><span class="stat-cell-clickable" ${drillAttrs("all", "", "", "")}>${fmtNum(totals.total)}</span></td>
+    <td class="cell-card-bar" data-label="Tỷ trọng"><span class="visual-bar-text">100%</span></td>
     ${cols.map(([k, key]) => totals[k] > 0
-      ? `<td class="center"><span class="stat-cell-clickable" ${drillAttrs(key, "", "", "")}>${fmtNum(totals[k])}</span></td>`
-      : `<td class="center muted">-</td>`).join("")}
-    <td class="center">${grandRate === null ? "—" : grandRate.toFixed(1).replace(".", ",") + "%"}</td>
+      ? `<td class="center cell-card-stat" data-label="${escapeHtml(key)}"><span class="stat-cell-clickable" ${drillAttrs(key, "", "", "")}><span class="mobile-chip-label">${escapeHtml(key)}: </span>${fmtNum(totals[k])}</span></td>`
+      : `<td class="center muted cell-card-stat is-zero-cell" data-label="${escapeHtml(key)}">-</td>`).join("")}
+    <td class="center cell-card-rate" data-label="Đúng hạn %">${grandRate === null ? "—" : grandRate.toFixed(1).replace(".", ",") + "%"}</td>
   </tr>`);
   tbody.innerHTML = rows.join("");
 }
@@ -1919,24 +1921,24 @@ function renderSpecialistProcTable(filtered) {
       : r.specialist === HSMC.UNASSIGNED_LABEL
         ? `<span class="muted">⚪ ${escapeHtml(r.specialist)}</span>`
         : `<span class="tag tag-neutral">⚪ ${escapeHtml(r.specialist)}</span>`;
-    return `<tr>
+    return `<tr class="analytics-card-row">
       <td class="cell-stt">${idx + 1}</td>
-      <td>${specHtml}</td>
-      <td class="cell-proc-wide" title="${escapeHtml(r.proc)}"><b>${escapeHtml(r.proc)}</b></td>
-      <td class="num"><span class="stat-cell-clickable" ${drillAttrs("all", r.proc, "", r.specialist)} title="Xem danh sách hồ sơ">${fmtNum(r.total)}</span></td>
+      <td class="cell-card-spec"><span class="card-stt-pill">#${idx + 1}</span>${specHtml}</td>
+      <td class="cell-proc-wide cell-card-title" title="${escapeHtml(r.proc)}"><b>${escapeHtml(r.proc)}</b></td>
+      <td class="num cell-card-total" data-label="Tổng"><span class="stat-cell-clickable" ${drillAttrs("all", r.proc, "", r.specialist)} title="Xem danh sách hồ sơ">${fmtNum(r.total)}</span></td>
       ${cols.map(([k, key, cls]) => r[k] > 0
-        ? `<td class="center"><span class="stat-cell-clickable tag ${cls}" ${drillAttrs(key, r.proc, "", r.specialist)} title="Xem danh sách">${fmtNum(r[k])}</span></td>`
-        : `<td class="center muted">-</td>`).join("")}
+        ? `<td class="center cell-card-stat" data-label="${escapeHtml(key)}"><span class="stat-cell-clickable tag ${cls}" ${drillAttrs(key, r.proc, "", r.specialist)} title="Xem danh sách"><span class="mobile-chip-label">${escapeHtml(key)}: </span>${fmtNum(r[k])}</span></td>`
+        : `<td class="center muted cell-card-stat is-zero-cell" data-label="${escapeHtml(key)}">-</td>`).join("")}
     </tr>`;
   });
 
-  htmlRows.push(`<tr class="row-total">
-    <td></td>
-    <td colspan="2">TỔNG CỘNG</td>
-    <td class="num total"><span class="stat-cell-clickable" ${drillAttrs("all", "", "", analyticsSpecialistProcFilter)}>${fmtNum(totals.total)}</span></td>
+  htmlRows.push(`<tr class="row-total analytics-card-row">
+    <td class="cell-stt"></td>
+    <td class="cell-card-title" colspan="2">TỔNG CỘNG</td>
+    <td class="num total cell-card-total" data-label="Tổng số"><span class="stat-cell-clickable" ${drillAttrs("all", "", "", analyticsSpecialistProcFilter)}>${fmtNum(totals.total)}</span></td>
     ${cols.map(([k, key]) => totals[k] > 0
-      ? `<td class="center"><span class="stat-cell-clickable" ${drillAttrs(key, "", "", analyticsSpecialistProcFilter)}>${fmtNum(totals[k])}</span></td>`
-      : `<td class="center muted">-</td>`).join("")}
+      ? `<td class="center cell-card-stat" data-label="${escapeHtml(key)}"><span class="stat-cell-clickable" ${drillAttrs(key, "", "", analyticsSpecialistProcFilter)}><span class="mobile-chip-label">${escapeHtml(key)}: </span>${fmtNum(totals[k])}</span></td>`
+      : `<td class="center muted cell-card-stat is-zero-cell" data-label="${escapeHtml(key)}">-</td>`).join("")}
   </tr>`);
   tbody.innerHTML = htmlRows.join("");
 }
@@ -2046,17 +2048,22 @@ function renderStatusDetailTable(base) {
     const ownerSub = owner && submitter && owner !== submitter
       ? `<div class="cell-sub" title="Chủ hồ sơ">Chủ HS: ${escapeHtml(owner)}</div>`
       : "";
-    return `<tr>
+    let cardTone = "";
+    if (item.formulaStatus === HSMC.PROGRESS.OVERDUE) cardTone = "card-danger";
+    else if (item.formulaStatus === HSMC.PROGRESS.NEAR || item.formulaStatus === HSMC.PROGRESS.LATE) cardTone = "card-warning";
+    else if (item.formulaStatus === HSMC.PROGRESS.ON_TIME || item.formulaStatus === HSMC.PROGRESS.EARLY) cardTone = "card-success";
+    else if (item.formulaStatus === HSMC.PROGRESS.IN_PROGRESS) cardTone = "card-info";
+    return `<tr class="dossier-card ${cardTone}">
     <td class="cell-stt">${start + idx + 1}</td>
-    <td><button type="button" class="code" data-code="${escapeHtml(item.maHoSo)}">${escapeHtml(item.maHoSo)}</button> <a href="${escapeHtml(HSMC.buildDossierSearchUrl(item.maHoSo))}" target="_blank" rel="noopener noreferrer" class="link-portal" title="Mở trực tiếp trên Một Cửa điện tử">🌐</a></td>
+    <td class="cell-code"><div class="cell-code-row"><span class="card-stt-pill">#${start + idx + 1}</span><button type="button" class="code" data-code="${escapeHtml(item.maHoSo)}">${escapeHtml(item.maHoSo)}</button><a href="${escapeHtml(HSMC.buildDossierSearchUrl(item.maHoSo))}" target="_blank" rel="noopener noreferrer" class="link-portal" title="Mở trực tiếp trên Một Cửa điện tử">🌐</a></div></td>
     <td class="cell-proc" title="${escapeHtml(item.tenThuTuc)}"><b>${escapeHtml(item.tenThuTuc)}</b></td>
-    <td>${escapeHtml(item.tenLinhVuc || "-")}</td>
-    <td>${renderSpecialistBadgeHtml(item, false)}</td>
-    <td><div>${escapeHtml(submitter || owner || "-")}</div>${ownerSub}<div class="cell-sub">${escapeHtml(item.soDienThoai || "")}</div></td>
-    <td class="cell-date">${escapeHtml(item.ngayTiepNhan || "-")}</td>
-    <td class="cell-date">${escapeHtml(item.ngayHenTra || "-")}</td>
-    <td class="center">${getStatusBadge(item.formulaStatus)}</td>
-    <td class="center"><button type="button" class="btn btn-secondary btn-xs btn-view-detail" data-code="${escapeHtml(item.maHoSo)}">Chi tiết</button></td>
+    <td class="cell-field" data-label="Lĩnh vực">${escapeHtml(item.tenLinhVuc || "-")}</td>
+    <td class="cell-spec" data-label="Chuyên viên">${renderSpecialistBadgeHtml(item, false)}</td>
+    <td class="cell-citizen" data-label="Người nộp / SĐT"><div>${escapeHtml(submitter || owner || "-")}</div>${ownerSub}${item.soDienThoai ? `<div class="cell-sub">${escapeHtml(item.soDienThoai)}</div>` : ""}</td>
+    <td class="cell-date" data-label="Tiếp nhận">${escapeHtml(item.ngayTiepNhan || "-")}</td>
+    <td class="cell-date" data-label="Hạn trả">${escapeHtml(item.ngayHenTra || "-")}</td>
+    <td class="center cell-badge-top" data-label="Tiến độ">${getStatusBadge(item.formulaStatus)}</td>
+    <td class="center cell-action"><button type="button" class="btn btn-secondary btn-xs btn-view-detail" data-code="${escapeHtml(item.maHoSo)}">Chi tiết</button></td>
   </tr>`;
   }).join("");
 
@@ -2206,13 +2213,13 @@ function checkMissingSpecialistsBeforeExport(list, proceedFn, opts) {
   const shown = missing.allMissing.slice(0, maxShow);
   const rowsHtml = shown.map((item, idx) => {
     const isCompletedItem = (item.formulaStatus || "").startsWith("Hoàn thành") || HSMC.isMeaningfulCell(item.ngayKetThuc);
-    return `<tr>
+    return `<tr class="missing-spec-card ${isCompletedItem ? "is-urgent" : ""}">
       <td class="cell-stt">${idx + 1}</td>
-      <td><span style="font-family: ui-monospace, Consolas, monospace; font-weight: 700; color: #1e40af;">${escapeHtml(item.maHoSo || "")}</span></td>
-      <td>${getStatusBadge(item.trangThaiHoSo)}${isCompletedItem ? ' <span class="tag tag-danger" style="font-size: 10px;">Cần điền</span>' : ""}</td>
-      <td class="cell-date">${escapeHtml(item.ngayTiepNhan || "---")}</td>
-      <td style="max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="${escapeHtml(item.tenThuTuc || "")}">${escapeHtml(item.tenThuTuc || "---")}</td>
-      <td class="center"><button type="button" class="btn btn-primary btn-xs btn-fill-missing-spec" data-code="${escapeHtml(item.maHoSo || "")}">✏️ Điền CV</button></td>
+      <td class="ms-code"><span class="card-stt-pill">#${idx + 1}</span><span class="ms-code-text">${escapeHtml(item.maHoSo || "")}</span></td>
+      <td class="ms-status" data-label="Trạng thái">${getStatusBadge(item.trangThaiHoSo)}${isCompletedItem ? ' <span class="tag tag-danger" style="font-size: 10px;">Cần điền</span>' : ""}</td>
+      <td class="cell-date ms-date" data-label="Tiếp nhận">${escapeHtml(item.ngayTiepNhan || "---")}</td>
+      <td class="ms-proc" data-label="Tên thủ tục" title="${escapeHtml(item.tenThuTuc || "")}">${escapeHtml(item.tenThuTuc || "---")}</td>
+      <td class="center ms-action"><button type="button" class="btn btn-primary btn-xs btn-fill-missing-spec" data-code="${escapeHtml(item.maHoSo || "")}">✏️ Điền CV</button></td>
     </tr>`;
   }).join("");
 
@@ -2225,8 +2232,8 @@ function checkMissingSpecialistsBeforeExport(list, proceedFn, opts) {
       ${summaryParts.join("")}
       <div style="color: #475569; margin-top: 4px; font-size: 12px;">Bấm <b>✏️ Điền CV</b> ở từng dòng để mở trực tiếp ô cập nhật chuyên viên lên Google Sheet, hoặc bấm <b>📥 Vẫn tiếp tục xuất Excel</b> nếu muốn xuất ngay.</div>
     </div>
-    <div class="table-container" style="max-height: 320px; overflow-y: auto;">
-      <table>
+    <div class="table-container missing-spec-wrap" style="max-height: 320px; overflow-y: auto;">
+      <table class="missing-spec-table">
         <thead>
           <tr>
             <th style="width: 40px;">STT</th>
