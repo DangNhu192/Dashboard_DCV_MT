@@ -2,13 +2,13 @@
  * Service Worker cho Hệ Thống Hồ Sơ Một Cửa (PWA)
  */
 
-const CACHE_NAME = "hsmc-cache-v1.6.1-r6";
+const CACHE_NAME = "hsmc-cache-v1.6.2";
 const ASSETS_TO_CACHE = [
   "/",
   "/index.html",
-  "/core.js?v=1.6.1",
-  "/charts.js?v=1.6.1",
-  "/app.js?v=1.6.1",
+  "/core.js?v=1.6.2",
+  "/charts.js?v=1.6.2",
+  "/app.js?v=1.6.2",
   "/manifest.json",
   "/icons/icon16.png",
   "/icons/icon48.png",

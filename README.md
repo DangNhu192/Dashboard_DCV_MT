@@ -1,87 +1,59 @@
 # 🏛️ Hệ Thống Theo Dõi, Tra Cứu & Cảnh Báo Hồ Sơ Một Cửa (Web & PWA)
 
-> Phiên bản Web & PWA triển khai thông qua **Vercel** — Đầy đủ giao diện, tính năng và logic tính hạn chuẩn xác 100% tương đương với bản Desktop `.exe` và Tiện ích trình duyệt Chrome Extension.
+> Phiên bản **v1.6.2** (Web & PWA triển khai qua **Vercel**) — Theo dõi tiến độ xử lý hồ sơ, cảnh báo thiếu file kết quả (`Chưa KQ`), tra cứu liên thông Một Cửa & VPDT Đồng Tháp, thống kê báo cáo và cập nhật trực tiếp phân công chuyên viên qua Google Sheets API v4.
 
 ---
 
-## 🌟 ĐẶC ĐIỂM NỔI BẬT
+## 🌟 TÍNH NĂNG NỔI BẬT (v1.6.2)
 
-1. **Giao diện & Nghiệp vụ đồng nhất 100%**:
-   - Sử dụng chung bộ mã lõi nghiệp vụ `core.js` và đồ thị thống kê `charts.js`.
-   - Bảng Cảnh báo tiến độ phân cấp trực quan: 🔴 **HẾT HẠN** và 🟡 **SẮP HẾT HẠN**.
-   - Cột **Thời gian còn lại**: hiển thị tỷ lệ thực tế `Còn lại / Tổng ngày quy định` (ví dụ `Còn 1.5 / 15 ngày`).
-   - Hỗ trợ đối soát hạn chính xác đến từng giây `dd/mm/yyyy hh:mm:ss`.
-   - Nút **"🌐 Mở trên Một Cửa"** trong hộp thoại chi tiết: mở trực tiếp kết quả tra cứu mã hồ sơ trên Cổng Một Cửa điện tử ngành Nông nghiệp & Môi trường (`motcuannmt.mae.gov.vn`).
-   - Tùy biến vị trí tất cả các cột dữ liệu (A–Z, AA–AZ...) và giám sát quy trình từng bước (Step Tracking & Delay Bottleneck).
-2. **Serverless Proxy vượt rào cản CORS (`api/proxy.js`)**:
-   - Vercel Serverless Function trung gian tải CSV từ Google Sheets, giúp trình duyệt đọc bảng tính mượt mà mà không bao giờ bị lỗi CORS (Cross-Origin Resource Sharing).
-3. **Lưu trữ cá nhân hóa độc lập (localStorage)**:
-   - Dữ liệu cấu hình (Link Sheet, chu kỳ, cột ánh xạ, ngày nghỉ...) được lưu trong bộ nhớ trình duyệt của từng cán bộ.
-   - Hoàn toàn miễn phí 0đ, không cần cài đặt hoặc thuê Database phức tạp.
-   - Hỗ trợ nút **"📤 Xuất cấu hình"** và **"📥 Nhập cấu hình"** (JSON) để sao lưu hoặc chuyển đổi cấu hình sang máy khác trong 1 giây.
-4. **Chuẩn PWA (Progressive Web App) & Web Notifications**:
-   - Bấm nút **"📲 Cài App PWA"** trên thanh công cụ để cài ứng dụng lên màn hình máy tính (Windows/macOS) hoặc điện thoại (Android/iOS) như một phần mềm độc lập.
-   - Bật thông báo đẩy trên trình duyệt để nhận cảnh báo nổi trên góc màn hình khi có hồ sơ đến hạn.
-
----
-
-## 🚀 HƯỚNG DẪN ĐƯA LÊN GITHUB & DEPLOY VERCEL
-
-### Cách 1: Đưa riêng thư mục `web-app` lên GitHub (Khuyên dùng)
-
-1. Mở Terminal (PowerShell / Command Prompt) tại thư mục `web-app`:
-   ```bash
-   cd "I:\My Drive\AppSheet\UNGDUNGWEB\Script nhắc hạn\web-app"
-   ```
-
-2. Khởi tạo Git và đưa lên GitHub:
-   ```bash
-   git init
-   git add .
-   git commit -m "feat: Initial commit Ho So Mot Cua Web PWA for Vercel"
-   git branch -M main
-   git remote add origin https://github.com/TÊN_GITHUB_CỦA_BẠN/ho-so-mot-cua-web.git
-   git push -u origin main
-   ```
-   *(Thay `TÊN_GITHUB_CỦA_BẠN` bằng tài khoản GitHub của bạn)*
-
-3. Triển khai lên Vercel:
-   - Truy cập **[vercel.com](https://vercel.com)** và đăng nhập bằng tài khoản GitHub.
-   - Bấm **"Add New..."** → chọn **"Project"**.
-   - Tìm kho mã `ho-so-mot-cua-web` vừa đẩy lên và bấm **"Import"**.
-   - Ở mục **Framework Preset**, chọn `Other` (hoặc để mặc định).
-   - Bấm nút **"Deploy"**.
-   - Sau ~30 giây, Vercel sẽ cấp cho bạn một đường link trực tuyến (ví dụ: `https://ho-so-mot-cua-web.vercel.app`) sẵn sàng hoạt động cho toàn cơ quan/đơn vị sử dụng!
+1. **Giao diện 4 tab chính gọn nhẹ & tối ưu di động (`≤ 760px`)**:
+   - **🚨 Cảnh báo**: Theo dõi hồ sơ `HẾT HẠN` / `SẮP HẾT HẠN`, bộ chọn **Lĩnh vực cần cảnh báo (Cột D)** lọc tức thì và dùng chung cho tab `Chưa KQ` (mặc định *Tài nguyên nước*).
+   - **📎 Chưa KQ**: Đọc riêng sheet `"Chưa KQ"` (cấu trúc cột giống `"Nhập DL"`, tách biệt khỏi KPI/Tra cứu nhưng tự động ghép **Chuyên viên** từ `"Phân công"`). Hỗ trợ:
+     - Link mở xử lý trực tiếp trên Một Cửa: `motcuannmt.mae.gov.vn/vi/dossier/processing?code=<mã>`
+     - Link tra cứu văn bản trên **VPDT Đồng Tháp** theo **Chủ hồ sơ** (fallback Người nộp)
+     - Nút **📋 Sao chép DS nhắc** (gom theo chuyên viên, kèm link xử lý để dán Zalo/email)
+     - Nút **📥 Xuất Excel** (2 sheet: `Danh_sach_Chua_KQ` + `Tong_hop_Chuyen_vien`)
+   - **🔍 Tra cứu**: Tìm kiếm nhanh toàn bộ hồ sơ, hiển thị thêm dòng **Chủ hồ sơ** khi khác Người nộp.
+   - **📊 Thống kê**: Biểu đồ SVG thuần, bảng phân tích đa chiều, hai nút xuất Excel đặt cạnh nhau (**`📥 Xuất theo bộ lọc`** / **`📊 Xuất toàn bộ`**) và cảnh báo kiểm tra thiếu chuyên viên (cho phép quay lại danh sách sau khi bổ sung).
+   - **Ngăn kéo (Drawer) góc phải**: `📖 Hướng dẫn` và `⚙️ Cài đặt` (4 nhóm: *Dữ liệu*, *Quy tắc*, *Sao lưu*, *Beta — Giám sát từng bước*).
+2. **Dòng trạng thái kết nối trực tiếp trên Header**:
+   - Hiển thị thời điểm và số hồ sơ thực tế (`Kết nối lúc HH:MM · N hồ sơ`) trên cả desktop lẫn mobile; ẩn các badge số `0` và thay thế 5 thẻ KPI `0` bằng thông báo trạng thái rõ ràng khi chưa có dữ liệu.
+3. **Đồng bộ Sheet `"Phân công"` qua Google OAuth 2.0**:
+   - Chỉnh sửa/phân công chuyên viên ngay trong Modal Chi tiết hồ sơ.
+   - Tùy chọn tự động bổ sung mã hồ sơ còn thiếu từ `"Nhập DL"` sang Sheet `"Phân công"` (chỉ ghi Cột B, bảo toàn `ARRAYFORMULA` STT ở Cột A).
+4. **Chuẩn PWA & Thông báo đẩy qua Service Worker**:
+   - Thông báo đẩy riêng cho cảnh báo hạn (`hsmc-alert`) và hồ sơ `"Chưa KQ"` (`hsmc-no-result`), gửi qua `ServiceWorkerRegistration.showNotification` để chạy tốt trên cả di động lẫn máy tính.
+   - Tự động báo banner tải lại khi có bản cập nhật PWA mới (`?v=1.6.2` / `hsmc-cache-v1.6.2`).
+5. **Serverless Proxy (`api/proxy.js`)**:
+   - Trung gian vượt CORS, whitelist chỉ cho phép `docs.google.com/spreadsheets/d/`, `calendar.google.com` và `date.nager.at`.
 
 ---
 
-### Cách 2: Triển khai trực tiếp bằng Vercel CLI (Không cần qua GitHub)
+## 🚀 TRIỂN KHAI LÊN VERCEL
 
-Nếu bạn đã cài sẵn Node.js và Vercel CLI:
-```bash
-cd "I:\My Drive\AppSheet\UNGDUNGWEB\Script nhắc hạn\web-app"
-npx vercel
-```
-Làm theo các hướng dẫn trên màn hình (Enter chọn mặc định), ứng dụng sẽ lập tức được triển khai lên Vercel.
+1. Đẩy kho mã lên GitHub (`https://github.com/DangNhu192/Dashboard_DCV_MT`).
+2. Truy cập **[vercel.com](https://vercel.com)** → **Add New… → Project** → Import repository `Dashboard_DCV_MT`.
+3. **Framework Preset**: `Other` (hoặc mặc định) → bấm **Deploy**.
+4. Nếu dùng tính năng ghi trực tiếp Sheet `"Phân công"`, cấu hình **Authorized JavaScript origins** và **Authorized redirect URIs** (có dấu `/` cuối) trong Google Cloud Console theo đúng URL hiển thị trong **Cài đặt → Dữ liệu → Google OAuth 2.0**.
 
 ---
 
 ## 📁 CẤU TRÚC THƯ MỤC DỰ ÁN
 
 ```text
-web-app/
+Dashboard_DCV_MT/
 ├── api/
-│   └── proxy.js             # Vercel Serverless Function trung gian tải Google Sheets (vượt CORS)
+│   └── proxy.js             # Vercel Serverless Function (whitelist GSheets, GCalendar, Nager.Date)
 ├── public/
-│   ├── icons/               # Bộ biểu tượng ứng dụng PWA (16, 48, 128, 192, 512px)
-│   ├── index.html           # Giao diện chính ứng dụng (HTML/CSS chuẩn Bento)
-│   ├── core.js              # Thư viện tính toán ngày hạn, xử lý CSV dùng chung (v3)
+│   ├── icons/               # Biểu tượng ứng dụng PWA (16, 48, 128, 192, 512px)
+│   ├── index.html           # Giao diện chính (4 tab, drawer Cài đặt/Hướng dẫn, responsive mobile)
+│   ├── core.js              # Logic lõi dùng chung (CSV, tính hạn, Chưa KQ, VPDT, XLSX, Sheets API)
 │   ├── charts.js            # Thư viện vẽ biểu đồ thống kê SVG thuần
-│   ├── app.js               # Bộ điều khiển giao diện Web, localStorage + IndexedDB, Web Notification
+│   ├── app.js               # Bộ điều khiển giao diện Web, IndexedDB, OAuth 2.0, SW Notification
 │   ├── manifest.json        # Cấu hình PWA Web App Manifest
-│   └── sw.js                # Service Worker Network-First và kích hoạt thông báo
+│   └── sw.js                # Service Worker (hsmc-cache-v1.6.2) & xử lý click thông báo
 ├── vercel.json              # Cấu hình định tuyến máy chủ Vercel
-├── package.json             # Thông tin gói dự án
+├── package.json             # Thông tin gói dự án (v1.6.2)
 ├── Push_To_GitHub.bat       # Script đẩy nhanh mã nguồn lên GitHub
 ├── .gitignore               # Tệp loại trừ cho Git
 └── README.md                # Tài liệu hướng dẫn sử dụng và triển khai
@@ -91,8 +63,9 @@ web-app/
 
 ## 🔒 AN TOÀN & BẢO MẬT
 
-- **API Proxy**: Hàm `api/proxy.js` chỉ cho phép chuyển tiếp yêu cầu đến miền `https://docs.google.com/spreadsheets/d/`, chặn đứng hoàn toàn việc lợi dụng proxy để gọi sang các trang web khác.
-- **Dữ liệu cục bộ**: Cấu hình lưu trong `localStorage`, danh sách hồ sơ lưu trong `IndexedDB` tại trình duyệt của người dùng, không bao giờ gửi ra máy chủ bên thứ ba nào.
+- **API Proxy**: `api/proxy.js` chỉ chuyển tiếp request `GET` HTTPS tới `docs.google.com/spreadsheets/d/`, `calendar.google.com` và `date.nager.at`.
+- **Dữ liệu cục bộ**: Cấu hình lưu trong `localStorage`; danh sách hồ sơ (`allDossiers`, `currentAlerts`, `noResultDossiers`) lưu trong `IndexedDB` trên trình duyệt người dùng.
+- **Xuất / Nhập cấu hình JSON**: Hỗ trợ sao lưu toàn bộ cấu hình (bao gồm `noResultSheetName`, `autoSyncMissingCodes`, ngày nghỉ, ánh xạ cột...).
 
 ---
 

@@ -29,6 +29,10 @@
 
 let currentAlerts = [];
 let allDossiers = [];
+let noResultDossiers = [];
+let noResultMeta = null;
+let noResultSheetNameConfig = HSMC.NO_RESULT_SHEET_NAME;
+let activeSelectedFields = (HSMC.DEFAULT_SELECTED_FIELDS || []).slice();
 let sheetUrl = "";
 let lastCheckTimeIso = null;
 let lastCheckErrorMsg = null;
@@ -48,6 +52,10 @@ let alertFilter = "all"; // "all" | "HẾT HẠN" | "SẮP HẾT HẠN"
 let alertSearch = "";
 let alertSpecialist = "";
 
+// Tab 2: Chưa KQ (thiếu file kết quả đính kèm)
+let noResultSearch = "";
+let noResultSpecialist = "";
+
 // Cấu hình danh sách Sheet cần đọc
 let selectedSheets = [HSMC.SHEET_NAME];
 let availableSheets = [HSMC.SHEET_NAME];
@@ -65,12 +73,13 @@ let googleOAuthStatus = { signedIn: false, expired: true, email: "", name: "", r
 let webOAuthPendingState = "";
 let webOAuthPendingSource = "";
 let currentModalDossierCode = "";
+let currentModalIsNoResult = false;
 let modalSpecialistSaving = false;
 let pendingExportAction = null;
 let pendingExportMissingList = null;
 let returnToExportMissingAfterDetail = false;
 
-// Tab 2: Tra cứu
+// Tab 3: Tra cứu
 let lookupSearch = "";
 let lookupSheet = "";
 let lookupField = "";
@@ -80,7 +89,7 @@ let lookupProgress = "";
 let lookupPage = 1;
 const LOOKUP_PAGE_SIZE = 50;
 
-// Tab 3: Thống kê
+// Tab 4: Thống kê
 let analyticsDateFrom = "";
 let analyticsDateTo = "";
 let analyticsDateUserModified = false;
@@ -100,9 +109,10 @@ let analyticsStatusDetailSpecialist = "";
 let analyticsStatusDetailPage = 1;
 const STATUS_DETAIL_PAGE_SIZE = 50;
 
-// Trạng thái sắp xếp cột cho 8 bảng dữ liệu (3 nhịp: mặc định cột -> đảo chiều -> mặc định ban đầu)
+// Trạng thái sắp xếp cột cho 9 bảng dữ liệu (3 nhịp: mặc định cột -> đảo chiều -> mặc định ban đầu)
 const tableSortState = {
   alerts: { key: null, dir: null },
+  "no-result": { key: null, dir: null },
   lookup: { key: null, dir: null },
   domain: { key: null, dir: null },
   matrix: { key: null, dir: null },
@@ -287,6 +297,7 @@ const DossierCache = {
 const Storage = {
   _memDossiers: null,
   _memAlerts: null,
+  _memNoResult: null,
 
   _readAll() {
     try {
@@ -302,6 +313,7 @@ const Storage = {
               const parsed = JSON.parse(oldVal);
               delete parsed.allDossiers;
               delete parsed.currentAlerts;
+              delete parsed.noResultDossiers;
               if (!raw) {
                 localStorage.setItem(WEB_STORAGE_KEY, JSON.stringify(parsed));
                 raw = localStorage.getItem(WEB_STORAGE_KEY);
@@ -331,6 +343,7 @@ const Storage = {
           selectedStatuses: (HSMC.DEFAULT_ACTIVE_STATUSES || []).slice(),
           enableStepTracking: false,
           stepDefinitions: HSMC.DEFAULT_WORKFLOW_STEPS.map((s) => Object.assign({}, s)),
+          noResultSheetName: HSMC.NO_RESULT_SHEET_NAME,
           assignmentSheetName: HSMC.ASSIGNMENT_SHEET_NAME,
           assignmentCodeCol: HSMC.DEFAULT_ASSIGNMENT_CONFIG.codeCol,
           assignmentAssigneeCol: HSMC.DEFAULT_ASSIGNMENT_CONFIG.assigneeCol
@@ -340,9 +353,10 @@ const Storage = {
       }
 
       const data = JSON.parse(raw);
-      if (data && (data.allDossiers || data.currentAlerts)) {
+      if (data && (data.allDossiers || data.currentAlerts || data.noResultDossiers)) {
         delete data.allDossiers;
         delete data.currentAlerts;
+        delete data.noResultDossiers;
         try { localStorage.setItem(WEB_STORAGE_KEY, JSON.stringify(data)); } catch (_) {}
       }
       if (data && !data.sheetUrl && HSMC.DEFAULT_SHEET_URL) {
@@ -354,6 +368,9 @@ const Storage = {
       }
       if (data && data.selectedStatuses === undefined && Array.isArray(HSMC.DEFAULT_ACTIVE_STATUSES)) {
         data.selectedStatuses = HSMC.DEFAULT_ACTIVE_STATUSES.slice();
+      }
+      if (data && data.noResultSheetName === undefined) {
+        data.noResultSheetName = HSMC.NO_RESULT_SHEET_NAME;
       }
       return data || {};
     } catch (e) {
@@ -374,8 +391,9 @@ const Storage = {
     const keyArr = keys ? (Array.isArray(keys) ? keys : [keys]) : Object.keys(data);
     const needsDossiers = keyArr.includes("allDossiers");
     const needsAlerts = keyArr.includes("currentAlerts");
+    const needsNoResult = keyArr.includes("noResultDossiers");
 
-    if (needsDossiers || needsAlerts) {
+    if (needsDossiers || needsAlerts || needsNoResult) {
       (async () => {
         const result = {};
         keyArr.forEach((k) => {
@@ -392,6 +410,12 @@ const Storage = {
             this._memAlerts = (await DossierCache.get("currentAlerts")) || [];
           }
           result.currentAlerts = this._memAlerts;
+        }
+        if (needsNoResult) {
+          if (this._memNoResult === null) {
+            this._memNoResult = (await DossierCache.get("noResultDossiers")) || [];
+          }
+          result.noResultDossiers = this._memNoResult;
         }
         callback(result);
       })();
@@ -411,7 +435,7 @@ const Storage = {
       const clone = Object.assign({}, items || {});
       const idbWrites = [];
 
-      // Lưu allDossiers & currentAlerts vào IndexedDB & RAM, tuyệt đối không lưu vào localStorage
+      // Lưu allDossiers, currentAlerts & noResultDossiers vào IndexedDB & RAM, tuyệt đối không lưu vào localStorage
       if ("allDossiers" in clone) {
         this._memDossiers = Array.isArray(clone.allDossiers) ? clone.allDossiers : [];
         idbWrites.push(DossierCache.set("allDossiers", this._memDossiers));
@@ -422,6 +446,11 @@ const Storage = {
         idbWrites.push(DossierCache.set("currentAlerts", this._memAlerts));
         delete clone.currentAlerts;
       }
+      if ("noResultDossiers" in clone) {
+        this._memNoResult = Array.isArray(clone.noResultDossiers) ? clone.noResultDossiers : [];
+        idbWrites.push(DossierCache.set("noResultDossiers", this._memNoResult));
+        delete clone.noResultDossiers;
+      }
 
       if (clone.sheetUrl) {
         try { localStorage.setItem("hoSoMotCua_savedSheetUrl", clone.sheetUrl); } catch (_) {}
@@ -430,6 +459,7 @@ const Storage = {
       const merged = Object.assign({}, existing || {}, clone);
       delete merged.allDossiers;
       delete merged.currentAlerts;
+      delete merged.noResultDossiers;
       localStorage.setItem(WEB_STORAGE_KEY, JSON.stringify(merged));
 
       if (idbWrites.length > 0) {
@@ -611,23 +641,26 @@ async function checkAndTriggerAlertCore(opts) {
       "sheetUrl", "lastSheetUrl", "warnPercentMid", "warnPercentLong", "ruleVersion",
       "calcMethod", "selectedFields", "selectedStatuses", "extraHolidays", "autoHolidays",
       "columnMapping", "enableStepTracking", "stepDefinitions", "selectedSheets",
-      "assignmentSheetName", "assignmentCodeCol", "assignmentAssigneeCol", "autoSyncMissingCodes"
+      "assignmentSheetName", "assignmentCodeCol", "assignmentAssigneeCol", "autoSyncMissingCodes",
+      "noResultSheetName"
     ]);
     let target = config.sheetUrl || config.lastSheetUrl || "";
     if (!target) {
       try { target = localStorage.getItem("hoSoMotCua_savedSheetUrl") || ""; } catch (_) {}
     }
     if (!target) {
-      await storageSet({ sheetUrlMissing: true, currentAlerts: [], allDossiers: [] });
-      return { success: false, error: "Chưa cấu hình link Google Sheet. Vui lòng vào tab Cài Đặt để nhập link." };
+      await storageSet({ sheetUrlMissing: true, currentAlerts: [], allDossiers: [], noResultDossiers: [], noResultMeta: null });
+      return { success: false, error: "Chưa cấu hình link Google Sheet. Vui lòng vào Cài Đặt để nhập link." };
     }
 
     try {
       const rule = HSMC.resolveRuleConfig(config);
-      const { allDossiers: list, alertRecords, headers, detectedMapping, assignmentMeta } = await HSMC.runCheck(target, config, webFetchText, new Date());
+      const { allDossiers: list, alertRecords, headers, detectedMapping, assignmentMeta, noResultDossiers: nrList, noResultMeta: nrMeta } = await HSMC.runCheck(target, config, webFetchText, new Date());
       const savePayload = {
         currentAlerts: alertRecords,
         allDossiers: list,
+        noResultDossiers: Array.isArray(nrList) ? nrList : [],
+        noResultMeta: nrMeta || null,
         lastCheckTime: new Date().toISOString(),
         lastSheetUrl: target,
         sheetUrl: target,
@@ -675,9 +708,20 @@ async function checkAndTriggerAlertCore(opts) {
       if (opts.notify && alertRecords.length > 0) {
         const overdue = alertRecords.filter((a) => a.alertStatus === "HẾT HẠN").length;
         const msg = `Có ${overdue} hồ sơ hết hạn và ${alertRecords.length - overdue} hồ sơ sắp hết hạn cần xử lý.`;
-        sendWebNotification("🏛️ Cảnh báo hồ sơ Một Cửa", msg);
+        sendWebNotification("🏛️ Cảnh báo hồ sơ Một Cửa", msg, "hsmc-alert");
       }
-      return { success: true, count: alertRecords.length, total: list.length, syncedMissing };
+      if (opts.notify && Array.isArray(nrList) && nrList.length > 0) {
+        const selFields = Array.isArray(config.selectedFields) ? config.selectedFields : [];
+        const nrMatched = selFields.length > 0
+          ? nrList.filter((d) => selFields.includes(d.tenLinhVuc))
+          : nrList;
+        if (nrMatched.length > 0) {
+          const nrUnassigned = nrMatched.filter((d) => !HSMC.isAssignedSpecialist(d)).length;
+          const nrMsg = `Có ${fmtNum(nrMatched.length)} hồ sơ chưa có file kết quả để đính kèm kết thúc quy trình${nrUnassigned > 0 ? ` (${fmtNum(nrUnassigned)} chưa phân công CV)` : ""}.`;
+          sendWebNotification("📎 Hồ sơ chưa có file kết quả (Chưa KQ)", nrMsg, "hsmc-no-result");
+        }
+      }
+      return { success: true, count: alertRecords.length, total: list.length, noResultCount: (nrList || []).length, syncedMissing };
     } catch (err) {
       await storageSet({ lastCheckError: err.message, lastCheckTime: new Date().toISOString() });
       return { success: false, error: err.message };
@@ -825,6 +869,7 @@ function switchTab(targetTab) {
 
   const tabs = {
     alerts: ["tab-alerts-btn", "view-alerts"],
+    "no-result": ["tab-no-result-btn", "view-no-result"],
     lookup: ["tab-lookup-btn", "view-lookup"],
     analytics: ["tab-analytics-btn", "view-analytics"]
   };
@@ -841,7 +886,8 @@ function switchTab(targetTab) {
   });
   if (window.HSMCCharts) HSMCCharts.hideTip();
 
-  if (targetTab === "lookup") renderLookupTable();
+  if (targetTab === "no-result") renderNoResultTable();
+  else if (targetTab === "lookup") renderLookupTable();
   else if (targetTab === "analytics") renderAnalytics();
   else renderAlertsTable();
 }
@@ -964,6 +1010,7 @@ function renderAlertsTable() {
 
 function recomputeAndApplyAlertFields(selectedFields) {
   const fieldsArr = Array.isArray(selectedFields) ? selectedFields : [];
+  activeSelectedFields = fieldsArr.slice();
   const nextAlerts = [];
   (allDossiers || []).forEach((item) => {
     if (item.formulaStatus === HSMC.PROGRESS.OVERDUE || item.formulaStatus === HSMC.PROGRESS.NEAR) {
@@ -994,10 +1041,215 @@ function recomputeAndApplyAlertFields(selectedFields) {
   storageSet({ selectedFields: fieldsArr, currentAlerts });
   populateLookupDropdowns();
   renderAlertsTable();
+  renderNoResultTable();
 }
 
 // ----------------------------------------------------
-// TAB 2: TRA CỨU
+// TAB 2: CHƯA CÓ FILE KẾT QUẢ (SHEET "CHƯA KQ")
+// ----------------------------------------------------
+function getNoResultByActiveFields() {
+  const list = Array.isArray(noResultDossiers) ? noResultDossiers : [];
+  if (!Array.isArray(activeSelectedFields) || activeSelectedFields.length === 0) {
+    return list.slice();
+  }
+  return list.filter((item) => activeSelectedFields.includes(item.tenLinhVuc));
+}
+
+function getFilteredNoResultDossiers() {
+  const base = getNoResultByActiveFields();
+  const q = noResultSearch.toLowerCase().trim();
+  let filtered = base.filter((item) => {
+    if (noResultSpecialist && getSpecialistLabel(item) !== noResultSpecialist) return false;
+    return textMatch(item, q, true);
+  });
+  if (tableSortState["no-result"].key && tableSortState["no-result"].dir) {
+    filtered = sortByKey(filtered, tableSortState["no-result"].dir, (item) => getDossierSortValue(item, tableSortState["no-result"].key));
+  }
+  return filtered;
+}
+
+function renderNoResultTable() {
+  const tbody = document.getElementById("nr-tbody");
+  const emptyState = document.getElementById("nr-empty");
+  if (!tbody || !emptyState) return;
+
+  const nrSpecs = collectSpecialists(getNoResultByActiveFields());
+  const specSel = document.getElementById("nr-filter-specialist");
+  if (specSel) fillSelect(specSel, nrSpecs, "-- Tất cả Chuyên viên --", noResultSpecialist);
+  if (noResultSpecialist && !nrSpecs.includes(noResultSpecialist)) noResultSpecialist = "";
+
+  const fieldChipText = document.getElementById("nr-shared-field-text");
+  if (fieldChipText) {
+    if (!activeSelectedFields || activeSelectedFields.length === 0) {
+      fieldChipText.textContent = "📂 Lĩnh vực: Tất cả";
+    } else if (activeSelectedFields.length === 1) {
+      fieldChipText.textContent = `📂 Lĩnh vực: ${activeSelectedFields[0]}`;
+    } else {
+      fieldChipText.textContent = `📂 Lĩnh vực: ${activeSelectedFields.length} lĩnh vực`;
+    }
+  }
+
+  const byFields = getNoResultByActiveFields();
+  const filtered = getFilteredNoResultDossiers();
+  const unassignedCount = byFields.filter((d) => !HSMC.isAssignedSpecialist(d)).length;
+  const hasEnabled = !!(noResultSheetNameConfig && String(noResultSheetNameConfig).trim());
+  const isFound = !!(noResultMeta && noResultMeta.found);
+
+  const badgeTotal = document.getElementById("nr-badge-total");
+  const badgeUnassigned = document.getElementById("nr-badge-unassigned");
+  const navNrBadge = document.getElementById("nav-no-result-count");
+  const lastCheckEl = document.getElementById("nr-last-check-text");
+
+  if (badgeTotal) badgeTotal.textContent = hasEnabled && isFound ? `📎 Thiếu file KQ: ${fmtNum(byFields.length)}` : "📎 Thiếu file KQ: —";
+  if (badgeUnassigned) badgeUnassigned.textContent = hasEnabled && isFound ? `👤 Chưa phân công: ${fmtNum(unassignedCount)}` : "👤 Chưa phân công: —";
+  if (navNrBadge) {
+    navNrBadge.textContent = fmtNum(byFields.length);
+    navNrBadge.style.display = hasEnabled && byFields.length > 0 ? "inline-flex" : "none";
+  }
+  if (lastCheckEl) {
+    if (!hasEnabled) {
+      lastCheckEl.textContent = 'Đã tắt theo dõi Sheet "Chưa KQ"';
+    } else if (isFound) {
+      const sheetLbl = (noResultMeta && noResultMeta.sheetName) || noResultSheetNameConfig;
+      const totalRaw = (noResultMeta && noResultMeta.totalRaw) || noResultDossiers.length;
+      lastCheckEl.textContent = `Nguồn: Sheet "${sheetLbl}" (${fmtNum(totalRaw)} dòng gốc)`;
+    } else if (lastCheckTimeIso) {
+      lastCheckEl.textContent = `Chưa tìm thấy tab "${noResultSheetNameConfig}"`;
+    } else {
+      lastCheckEl.textContent = `Nguồn: Sheet "${noResultSheetNameConfig}"`;
+    }
+  }
+
+  tbody.innerHTML = "";
+  if (filtered.length === 0) {
+    emptyState.style.display = "block";
+    const iconEl = emptyState.querySelector(".empty-icon");
+    const titleEl = document.getElementById("nr-empty-title");
+    const descEl = document.getElementById("nr-empty-desc");
+    const setEmpty = (icon, color, title, desc) => {
+      if (iconEl) iconEl.textContent = icon;
+      if (titleEl) { titleEl.textContent = title; titleEl.style.color = color; }
+      if (descEl) descEl.textContent = desc;
+    };
+    if (!hasEnabled) {
+      setEmpty("⏸️", "#475569", 'Đã tắt theo dõi Sheet "Chưa KQ".', 'Bấm nút ⚙️ ở góc trên → Dữ liệu để nhập lại tên tab "Chưa KQ".');
+    } else if (!sheetUrl) {
+      setEmpty("⚙️", "#475569", "Chưa cấu hình liên kết Google Sheet.", "Bấm nút ⚙️ ở góc trên để dán liên kết Google Sheet.");
+    } else if (lastCheckTimeIso && !isFound) {
+      setEmpty("ℹ️", "#9a3412", `Chưa tìm thấy tab "${noResultSheetNameConfig}" trong Google Sheet.`, "Kiểm tra lại tên trang tính trong ⚙️ Cài đặt → Dữ liệu hoặc quyền chia sẻ công khai.");
+    } else if (noResultDossiers.length > 0 && byFields.length === 0) {
+      setEmpty("📂", "#1e40af", `Không có hồ sơ "Chưa KQ" thuộc lĩnh vực đang chọn (${activeSelectedFields.join(", ")}).`, `Hiện có ${fmtNum(noResultDossiers.length)} hồ sơ ở các lĩnh vực khác. Bấm "Đổi" để xem thêm.`);
+    } else if (byFields.length > 0) {
+      setEmpty("🔍", "#475569", "Không có hồ sơ khớp từ khóa hoặc bộ lọc chuyên viên.", "Thử xóa ô tìm kiếm hoặc chọn Tất cả Chuyên viên.");
+    } else {
+      setEmpty("🎉", "#16a34a", 'Hiện chưa có hồ sơ nào thiếu file kết quả trong sheet "Chưa KQ".', 'Các hồ sơ chưa có file kết quả để đính kèm kết thúc quy trình sẽ tự động hiện tại đây.');
+    }
+    return;
+  }
+
+  emptyState.style.display = "none";
+  tbody.innerHTML = filtered.map((item, idx) => {
+    const procUrl = HSMC.buildDossierProcessingUrl(item.maHoSo);
+    const vpdtUrl = HSMC.buildVpdtSearchUrl(item.chuHoSo, item.nguoiNop);
+    const owner = (item.chuHoSo || "").trim();
+    const submitter = (item.nguoiNop || "").trim();
+    const mainOwnerHtml = owner
+      ? `<b>${escapeHtml(owner)}</b>`
+      : (submitter ? `<b>${escapeHtml(submitter)}</b>` : `<span class="muted">---</span>`);
+    const subSubmitterHtml = owner && submitter && owner !== submitter
+      ? `<div class="cell-sub">Người nộp: ${escapeHtml(submitter)}</div>`
+      : "";
+    const phoneHtml = item.soDienThoai ? `<div class="cell-sub">📞 ${escapeHtml(item.soDienThoai)}</div>` : "";
+    const vpdtHtml = vpdtUrl
+      ? `<div><a href="${escapeHtml(vpdtUrl)}" target="_blank" rel="noopener noreferrer" class="link-vpdt" title="Tra cứu văn bản trên VPDT Đồng Tháp theo: ${escapeHtml(owner || submitter)}">📄 Tra cứu VPDT</a></div>`
+      : "";
+    return `<tr>
+      <td class="cell-stt">${idx + 1}</td>
+      <td><button type="button" class="code" data-code="${escapeHtml(item.maHoSo)}" data-no-result="1">${escapeHtml(item.maHoSo)}</button> <a href="${escapeHtml(procUrl)}" target="_blank" rel="noopener noreferrer" class="link-portal" title="Mở xử lý hồ sơ trên Một Cửa điện tử (/processing)">🌐</a></td>
+      <td>${mainOwnerHtml}${subSubmitterHtml}${phoneHtml}${vpdtHtml}</td>
+      <td class="cell-proc" title="${escapeHtml(item.tenThuTuc)}">${escapeHtml(item.tenThuTuc || "---")}</td>
+      <td>${escapeHtml(item.tenLinhVuc || "---")}</td>
+      <td>${renderSpecialistBadgeHtml(item, false)}</td>
+      <td>${getStatusBadge(item.trangThaiHoSo)}</td>
+      <td class="cell-date">${escapeHtml(item.ngayHenTra || "---")}</td>
+      <td class="center"><button type="button" class="btn btn-secondary btn-xs btn-view-detail" data-code="${escapeHtml(item.maHoSo)}" data-no-result="1">🔍 Xem</button></td>
+    </tr>`;
+  }).join("");
+}
+
+async function copyNoResultReminder() {
+  const list = getFilteredNoResultDossiers();
+  if (!list.length) {
+    showToast("Không có hồ sơ Chưa KQ nào để sao chép.", "warning");
+    return;
+  }
+  const bySpec = new Map();
+  list.forEach((item) => {
+    const label = getSpecialistLabel(item) || HSMC.UNASSIGNED_LABEL;
+    if (!bySpec.has(label)) bySpec.set(label, []);
+    bySpec.get(label).push(item);
+  });
+  const lines = [
+    `📎 NHẮC ĐÍNH KÈM FILE KẾT QUẢ XỬ LÝ (CHƯA KQ) — ${fmtNum(list.length)} hồ sơ`,
+    `Cập nhật: ${HSMC.formatDateTimeVN(lastCheckTimeIso || new Date().toISOString())}`,
+    ""
+  ];
+  Array.from(bySpec.entries())
+    .sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0], "vi"))
+    .forEach(([spec, items]) => {
+      lines.push(`👤 ${spec} (${items.length} hồ sơ):`);
+      items.forEach((it, idx) => {
+        const procUrl = HSMC.buildDossierProcessingUrl(it.maHoSo);
+        lines.push(`  ${idx + 1}. ${it.maHoSo} — ${it.tenThuTuc || "---"} | Hẹn trả: ${it.ngayHenTra || "---"} | ${procUrl}`);
+      });
+      lines.push("");
+    });
+  const text = lines.join("\n").trim();
+  try {
+    await navigator.clipboard.writeText(text);
+    showToast(`📋 Đã sao chép danh sách nhắc (${fmtNum(list.length)} hồ sơ, ${fmtNum(bySpec.size)} chuyên viên).`, "success");
+  } catch (e) {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand("copy");
+    ta.remove();
+    showToast(`📋 Đã sao chép danh sách nhắc (${fmtNum(list.length)} hồ sơ).`, "success");
+  }
+}
+
+function runExportNoResultExcelNow() {
+  const list = getFilteredNoResultDossiers();
+  if (!list.length) {
+    showToast("Không có hồ sơ Chưa KQ nào để xuất Excel.", "warning");
+    return;
+  }
+  const now = new Date();
+  const fieldLabel = activeSelectedFields.length ? activeSelectedFields.join(", ") : "Tất cả";
+  const specLabel = noResultSpecialist || "Tất cả";
+  const filterSummary = `Ngày xuất: ${HSMC.formatDateTimeVN(now.toISOString())} · Lĩnh vực: ${fieldLabel} · Chuyên viên: ${specLabel}${noResultSearch ? ` · Từ khóa: "${noResultSearch}"` : ""}`;
+  try {
+    const sheets = HSMC.buildNoResultExcelSheets({ list, now, filterSummary });
+    const stamp = formatDateToYMD(now);
+    const res = HSMC.downloadXlsx(`Danh_Sach_Chua_KQ_${stamp}.xlsx`, sheets);
+    showToast(`📥 Đã xuất Excel "${res.filename}" (${fmtNum(list.length)} hồ sơ)!`, "success");
+  } catch (err) {
+    showToast("❌ Lỗi xuất Excel: " + (err && err.message ? err.message : err), "error");
+  }
+}
+
+function exportNoResultExcel() {
+  const list = getFilteredNoResultDossiers();
+  if (!list.length) {
+    showToast("Không có hồ sơ Chưa KQ nào để xuất Excel.", "warning");
+    return;
+  }
+  checkMissingSpecialistsBeforeExport(list, runExportNoResultExcelNow);
+}
+
+// ----------------------------------------------------
+// TAB 3: TRA CỨU
 // ----------------------------------------------------
 function fillSelect(select, values, placeholder, current) {
   select.innerHTML = "";
@@ -1091,7 +1343,12 @@ function renderLookupTable() {
 
   const startIdx = (lookupPage - 1) * LOOKUP_PAGE_SIZE;
   tbody.innerHTML = filtered.slice(startIdx, startIdx + LOOKUP_PAGE_SIZE).map((item, i) => {
-    const citizen = item.nguoiNop || item.chuHoSo || "---";
+    const submitter = (item.nguoiNop || "").trim();
+    const owner = (item.chuHoSo || "").trim();
+    const citizen = submitter || owner || "---";
+    const ownerSub = owner && submitter && owner !== submitter
+      ? `<div class="cell-sub" title="Chủ hồ sơ">Chủ HS: ${escapeHtml(owner)}</div>`
+      : "";
     const phone = item.soDienThoai ? `<div class="cell-sub">📞 ${escapeHtml(item.soDienThoai)}</div>` : "";
     const stepTd = enableStepTracking
       ? `<td>${item.currentStep ? `<span class="tag ${item.delayedStep ? 'tag-danger' : 'tag-info'}">${escapeHtml(item.currentStep)}${item.delayedStep ? ` <span title="Trễ ở ${escapeHtml(item.delayedStep)}">⚠️</span>` : ''}</span>` : '---'}</td>`
@@ -1099,7 +1356,7 @@ function renderLookupTable() {
     return `<tr>
       <td class="cell-stt">${startIdx + i + 1}</td>
       <td><button type="button" class="code" data-code="${escapeHtml(item.maHoSo)}">${escapeHtml(item.maHoSo)}</button> <a href="${escapeHtml(HSMC.buildDossierSearchUrl(item.maHoSo))}" target="_blank" rel="noopener noreferrer" class="link-portal" title="Mở trực tiếp trên Một Cửa điện tử">🌐</a></td>
-      <td><b>${escapeHtml(citizen)}</b>${phone}</td>
+      <td><b>${escapeHtml(citizen)}</b>${ownerSub}${phone}</td>
       <td class="cell-proc" title="${escapeHtml(item.tenThuTuc)}">${escapeHtml(item.tenThuTuc || "---")}</td>
       <td>${escapeHtml(item.tenLinhVuc || "---")}</td>
       <td>${renderSpecialistBadgeHtml(item, false)}</td>
@@ -1756,18 +2013,25 @@ function renderStatusDetailTable(base) {
   analyticsStatusDetailPage = Math.min(Math.max(1, analyticsStatusDetailPage), totalPages);
   const start = (analyticsStatusDetailPage - 1) * STATUS_DETAIL_PAGE_SIZE;
 
-  tbody.innerHTML = filtered.slice(start, start + STATUS_DETAIL_PAGE_SIZE).map((item, idx) => `<tr>
+  tbody.innerHTML = filtered.slice(start, start + STATUS_DETAIL_PAGE_SIZE).map((item, idx) => {
+    const submitter = (item.nguoiNop || "").trim();
+    const owner = (item.chuHoSo || "").trim();
+    const ownerSub = owner && submitter && owner !== submitter
+      ? `<div class="cell-sub" title="Chủ hồ sơ">Chủ HS: ${escapeHtml(owner)}</div>`
+      : "";
+    return `<tr>
     <td class="cell-stt">${start + idx + 1}</td>
     <td><button type="button" class="code" data-code="${escapeHtml(item.maHoSo)}">${escapeHtml(item.maHoSo)}</button> <a href="${escapeHtml(HSMC.buildDossierSearchUrl(item.maHoSo))}" target="_blank" rel="noopener noreferrer" class="link-portal" title="Mở trực tiếp trên Một Cửa điện tử">🌐</a></td>
     <td class="cell-proc" title="${escapeHtml(item.tenThuTuc)}"><b>${escapeHtml(item.tenThuTuc)}</b></td>
     <td>${escapeHtml(item.tenLinhVuc || "-")}</td>
     <td>${renderSpecialistBadgeHtml(item, false)}</td>
-    <td><div>${escapeHtml(item.nguoiNop || item.chuHoSo || "-")}</div><div class="cell-sub">${escapeHtml(item.soDienThoai || "")}</div></td>
+    <td><div>${escapeHtml(submitter || owner || "-")}</div>${ownerSub}<div class="cell-sub">${escapeHtml(item.soDienThoai || "")}</div></td>
     <td class="cell-date">${escapeHtml(item.ngayTiepNhan || "-")}</td>
     <td class="cell-date">${escapeHtml(item.ngayHenTra || "-")}</td>
     <td class="center">${getStatusBadge(item.formulaStatus)}</td>
     <td class="center"><button type="button" class="btn btn-secondary btn-xs btn-view-detail" data-code="${escapeHtml(item.maHoSo)}">Chi tiết</button></td>
-  </tr>`).join("");
+  </tr>`;
+  }).join("");
 
   document.getElementById("status-detail-page-indicator").textContent = `Trang ${analyticsStatusDetailPage} / ${totalPages}`;
   document.getElementById("status-detail-btn-prev").disabled = analyticsStatusDetailPage <= 1;
@@ -2144,7 +2408,7 @@ function loadSettingsIntoForm() {
     "autoHolidays", "autoHolidaysSource", "availableSheets", "selectedSheets", "customSheets",
     "columnMapping", "enableStepTracking", "stepDefinitions", "sheetHeaders",
     "assignmentSheetName", "assignmentCodeCol", "assignmentAssigneeCol", "assignmentMeta",
-    "googleOAuthClientId", "autoSyncMissingCodes"
+    "googleOAuthClientId", "autoSyncMissingCodes", "noResultSheetName", "noResultMeta"
   ], (data) => {
     let url = data.sheetUrl || data.lastSheetUrl || "";
     if (!url) {
@@ -2205,6 +2469,12 @@ function loadSettingsIntoForm() {
     const autoSyncEl = document.getElementById("settings-auto-sync-missing-codes");
     if (autoSyncEl) autoSyncEl.checked = data.autoSyncMissingCodes !== false;
     updateAssignmentStatusBadge(data.assignmentMeta || lastAssignmentMeta);
+
+    const nrSheetEl = document.getElementById("settings-no-result-sheet");
+    if (nrSheetEl) {
+      nrSheetEl.value = data.noResultSheetName === undefined ? HSMC.NO_RESULT_SHEET_NAME : data.noResultSheetName;
+    }
+    updateNoResultStatusBadge(data.noResultMeta || noResultMeta);
 
     googleOAuthClientId = data.googleOAuthClientId || "";
     const clientIdEl = document.getElementById("settings-google-client-id");
@@ -2467,7 +2737,16 @@ function syncModalSpecialistEditorControls() {
     chip.classList.toggle("active", !!normVal && chip.dataset.specialist === normVal);
   });
   if (saveBtn && !modalSpecialistSaving) {
-    saveBtn.textContent = normVal ? "💾 Lưu lên Google Sheet" : "💾 Xóa trắng trên Sheet";
+    if (normVal) {
+      saveBtn.textContent = "💾 Lưu lên Google Sheet";
+    } else {
+      const curItem = (currentModalIsNoResult && noResultDossiers.find((d) => d.maHoSo === currentModalDossierCode)) ||
+        allDossiers.find((d) => d.maHoSo === currentModalDossierCode) ||
+        currentAlerts.find((d) => d.maHoSo === currentModalDossierCode) ||
+        noResultDossiers.find((d) => d.maHoSo === currentModalDossierCode);
+      const hasExisting = curItem && HSMC.isAssignedSpecialist(curItem);
+      saveBtn.textContent = hasExisting ? "💾 Xóa trắng trên Sheet" : "💾 Lưu chuyên viên";
+    }
   }
 }
 
@@ -2478,6 +2757,13 @@ async function applyLocalSpecialistUpdate(maHoSo, cleanedSpecialist, sheetRes) {
   });
   (currentAlerts || []).forEach((d) => {
     if (d && HSMC.normalizeDossierCode(d.maHoSo) === targetNorm) d.chuyenVien = cleanedSpecialist;
+  });
+  let nrUpdated = false;
+  (noResultDossiers || []).forEach((d) => {
+    if (d && HSMC.normalizeDossierCode(d.maHoSo) === targetNorm) {
+      d.chuyenVien = cleanedSpecialist;
+      nrUpdated = true;
+    }
   });
 
   const realSpecs = collectRealSpecialists();
@@ -2493,18 +2779,31 @@ async function applyLocalSpecialistUpdate(maHoSo, cleanedSpecialist, sheetRes) {
     }
   });
 
-  await storageSet({ allDossiers, currentAlerts, assignmentMeta: lastAssignmentMeta });
+  const writePayload = { allDossiers, currentAlerts, assignmentMeta: lastAssignmentMeta };
+  if (nrUpdated) {
+    writePayload.noResultDossiers = noResultDossiers;
+    if (noResultMeta) {
+      noResultMeta = Object.assign({}, noResultMeta, {
+        matchedSpecialists: noResultDossiers.filter((d) => HSMC.isAssignedSpecialist(d)).length
+      });
+      writePayload.noResultMeta = noResultMeta;
+    }
+  }
+  await storageSet(writePayload);
   updateAssignmentStatusBadge(lastAssignmentMeta);
   populateLookupDropdowns();
   renderAlertsTable();
+  renderNoResultTable();
   if (document.getElementById("view-lookup").style.display !== "none") renderLookupTable();
   if (document.getElementById("view-analytics").style.display !== "none") renderAnalytics();
 }
 
 async function handleSaveModalSpecialist() {
   if (modalSpecialistSaving || !currentModalDossierCode) return;
-  const item = allDossiers.find((d) => d.maHoSo === currentModalDossierCode) ||
-    currentAlerts.find((d) => d.maHoSo === currentModalDossierCode);
+  const item = (currentModalIsNoResult && noResultDossiers.find((d) => d.maHoSo === currentModalDossierCode)) ||
+    allDossiers.find((d) => d.maHoSo === currentModalDossierCode) ||
+    currentAlerts.find((d) => d.maHoSo === currentModalDossierCode) ||
+    noResultDossiers.find((d) => d.maHoSo === currentModalDossierCode);
   if (!item) return;
 
   if (HSMC.isSpecialistEditLocked(item)) {
@@ -2601,6 +2900,24 @@ function updateAssignmentStatusBadge(meta) {
   }
   if (meta.found) {
     badge.textContent = `✅ Đã khớp ${fmtNum(meta.matchedDossiers)} hồ sơ · ${fmtNum(meta.specialistCount)} chuyên viên (Cột ${meta.detectedCols ? meta.detectedCols.codeCol : "B"}→${meta.detectedCols ? meta.detectedCols.assigneeCol : "C"})`;
+  } else {
+    badge.textContent = `ℹ️ Chưa tìm thấy tab "${meta.sheetName}"`;
+  }
+}
+
+function updateNoResultStatusBadge(meta) {
+  const badge = document.getElementById("settings-no-result-status-badge");
+  if (!badge) return;
+  if (!meta) {
+    badge.textContent = `Mặc định: Sheet "${HSMC.NO_RESULT_SHEET_NAME}"`;
+    return;
+  }
+  if (!meta.sheetName) {
+    badge.textContent = "Đã tắt theo dõi Chưa KQ";
+    return;
+  }
+  if (meta.found) {
+    badge.textContent = `✅ Đã đọc "${meta.sheetName}": ${fmtNum(meta.totalRaw || 0)} dòng`;
   } else {
     badge.textContent = `ℹ️ Chưa tìm thấy tab "${meta.sheetName}"`;
   }
@@ -2808,10 +3125,14 @@ function setSettingsMessage(text, type) {
 // ----------------------------------------------------
 // MODAL CHI TIẾT HỒ SƠ
 // ----------------------------------------------------
-function openDetailModal(code, autoOpenEditor) {
-  const item = allDossiers.find((d) => d.maHoSo === code) || currentAlerts.find((d) => d.maHoSo === code);
+function openDetailModal(code, autoOpenEditor, isNoResultCtx) {
+  const fromNoResult = !!isNoResultCtx;
+  const item = fromNoResult
+    ? (noResultDossiers.find((d) => d.maHoSo === code) || allDossiers.find((d) => d.maHoSo === code) || currentAlerts.find((d) => d.maHoSo === code))
+    : (allDossiers.find((d) => d.maHoSo === code) || currentAlerts.find((d) => d.maHoSo === code) || noResultDossiers.find((d) => d.maHoSo === code));
   if (!item) return;
   currentModalDossierCode = item.maHoSo || "";
+  currentModalIsNoResult = fromNoResult || !!item._isNoResult;
   modalSpecialistSaving = false;
   document.getElementById("modal-title").textContent = `Hồ sơ: ${item.maHoSo || ""}`;
   const isWorking = item.calcMethod === "Ngày làm việc";
@@ -2903,7 +3224,7 @@ function openDetailModal(code, autoOpenEditor) {
       <div id="modal-specialist-chips" class="specialist-chips-wrap">${chipsHtml}</div>
       <div class="specialist-editor-controls">
         <input type="text" id="modal-specialist-input" value="${escapeHtml(currentRawSpec)}" placeholder="Chọn nhanh ở trên hoặc nhập tên chuyên viên mới..." autocomplete="off">
-        <button type="button" id="modal-btn-save-specialist" class="btn btn-primary btn-sm">${currentRawSpec ? "💾 Lưu lên Google Sheet" : "💾 Xóa trắng trên Sheet"}</button>
+        <button type="button" id="modal-btn-save-specialist" class="btn btn-primary btn-sm">${currentRawSpec ? "💾 Lưu lên Google Sheet" : "💾 Lưu chuyên viên"}</button>
         <button type="button" id="modal-btn-clear-specialist" class="btn btn-secondary btn-sm" title="Xóa trắng ô nhập để trả hồ sơ về Chưa phân công">🧹 Xóa trắng</button>
         <button type="button" id="modal-btn-cancel-specialist" class="btn btn-secondary btn-sm">Hủy</button>
       </div>
@@ -2926,11 +3247,32 @@ function openDetailModal(code, autoOpenEditor) {
     ${item.noiDung ? `<div class="detail-block"><div class="detail-label">NỘI DUNG YÊU CẦU</div><div class="detail-note">${escapeHtml(item.noiDung)}</div></div>` : ""}
   `;
 
-  const searchUrl = HSMC.buildDossierSearchUrl(item.maHoSo);
+  const portalUrl = currentModalIsNoResult
+    ? HSMC.buildDossierProcessingUrl(item.maHoSo)
+    : HSMC.buildDossierSearchUrl(item.maHoSo);
   const portalBtn = document.getElementById("modal-btn-open-portal");
+  const portalLabel = document.getElementById("modal-btn-open-portal-label");
   if (portalBtn) {
-    portalBtn.href = searchUrl;
-    portalBtn.title = `Chuyển sang trang kết quả tìm kiếm hồ sơ ${item.maHoSo || ""} trên Hệ thống Một Cửa điện tử`;
+    portalBtn.href = portalUrl;
+    portalBtn.title = currentModalIsNoResult
+      ? `Mở trực tiếp hồ sơ xử lý ${item.maHoSo || ""} trên Một Cửa điện tử (/processing)`
+      : `Chuyển sang trang kết quả tìm kiếm hồ sơ ${item.maHoSo || ""} trên Hệ thống Một Cửa điện tử`;
+  }
+  if (portalLabel) {
+    portalLabel.textContent = currentModalIsNoResult ? "🌐 Mở xử lý trên Một Cửa" : "🌐 Mở trên Một Cửa";
+  }
+
+  const vpdtUrl = HSMC.buildVpdtSearchUrl(item.chuHoSo, item.nguoiNop);
+  const vpdtBtn = document.getElementById("modal-btn-open-vpdt");
+  if (vpdtBtn) {
+    if (vpdtUrl) {
+      const kw = String(item.chuHoSo || "").trim() || String(item.nguoiNop || "").trim();
+      vpdtBtn.href = vpdtUrl;
+      vpdtBtn.title = `Tra cứu văn bản trên VPDT Đồng Tháp theo: ${kw}`;
+      vpdtBtn.style.display = "inline-flex";
+    } else {
+      vpdtBtn.style.display = "none";
+    }
   }
 
   openModal("detail-modal");
@@ -2974,7 +3316,8 @@ function closeModal(id) {
 // ----------------------------------------------------
 function loadAllData(callback) {
   Storage.get([
-    "currentAlerts", "allDossiers", "lastCheckTime", "lastSheetUrl", "sheetUrl", "lastCheckError", "checkInterval",
+    "currentAlerts", "allDossiers", "noResultDossiers", "noResultMeta", "noResultSheetName",
+    "lastCheckTime", "lastSheetUrl", "sheetUrl", "lastCheckError", "checkInterval",
     "columnMapping", "enableStepTracking", "stepDefinitions", "sheetHeaders", "selectedSheets",
     "availableFields", "selectedFields",
     "extraHolidays", "autoHolidays", "assignmentMeta",
@@ -2984,8 +3327,11 @@ function loadAllData(callback) {
     assignSheetNameConfig = data.assignmentSheetName === undefined ? HSMC.ASSIGNMENT_SHEET_NAME : String(data.assignmentSheetName || "").trim();
     assignCodeColConfig = data.assignmentCodeCol || HSMC.DEFAULT_ASSIGNMENT_CONFIG.codeCol;
     assignAssigneeColConfig = data.assignmentAssigneeCol || HSMC.DEFAULT_ASSIGNMENT_CONFIG.assigneeCol;
+    noResultMeta = data.noResultMeta || null;
+    noResultSheetNameConfig = data.noResultSheetName === undefined ? HSMC.NO_RESULT_SHEET_NAME : String(data.noResultSheetName || "").trim();
     googleOAuthClientId = data.googleOAuthClientId || "";
     updateAssignmentStatusBadge(lastAssignmentMeta);
+    updateNoResultStatusBadge(noResultMeta);
     cachedHolidaySet = HSMC.parseHolidayList(
       data.extraHolidays === undefined ? HSMC.DEFAULT_EXTRA_HOLIDAYS : data.extraHolidays,
       data.autoHolidays
@@ -2995,6 +3341,7 @@ function loadAllData(callback) {
     }
     currentAlerts = data.currentAlerts || [];
     allDossiers = data.allDossiers || [];
+    noResultDossiers = data.noResultDossiers || [];
     lastCheckTimeIso = data.lastCheckTime || null;
     lastCheckErrorMsg = data.lastCheckError || null;
     const parsedInt = parseInt(data.checkInterval, 10);
@@ -3076,10 +3423,12 @@ function loadAllData(callback) {
     const selFieldsForAlerts = Array.isArray(data.selectedFields)
       ? data.selectedFields
       : (Array.isArray(HSMC.DEFAULT_SELECTED_FIELDS) ? HSMC.DEFAULT_SELECTED_FIELDS : availFieldsForAlerts);
+    activeSelectedFields = selFieldsForAlerts.slice();
     renderCheckboxList("settings-fields-container", availFieldsForAlerts, selFieldsForAlerts, "field");
 
     populateLookupDropdowns();
     renderAlertsTable();
+    renderNoResultTable();
     if (document.getElementById("view-lookup").style.display !== "none") renderLookupTable();
     if (document.getElementById("view-analytics").style.display !== "none") renderAnalytics();
     if (callback) callback();
@@ -3089,17 +3438,28 @@ function loadAllData(callback) {
 // ----------------------------------------------------
 // TÍNH NĂNG WEB: THÔNG BÁO WEB & PWA INSTALL
 // ----------------------------------------------------
-function sendWebNotification(title, body) {
-  if (!("Notification" in window)) return;
-  if (Notification.permission === "granted") {
-    try {
-      new Notification(title, {
-        body: body,
-        icon: "/icons/icon192.png",
-        badge: "/icons/icon48.png"
+function sendWebNotification(title, body, tag) {
+  if (!("Notification" in window) || Notification.permission !== "granted") return;
+  const opts = {
+    body: body,
+    icon: "/icons/icon192.png",
+    badge: "/icons/icon48.png",
+    tag: tag || "hsmc-alert",
+    renotify: true
+  };
+  if ("serviceWorker" in navigator) {
+    navigator.serviceWorker.ready
+      .then((reg) => reg && typeof reg.showNotification === "function" ? reg.showNotification(title, opts) : Promise.reject(new Error("no-sw")))
+      .catch(() => {
+        try {
+          new Notification(title, opts);
+        } catch (e) {}
       });
-    } catch (e) {}
+    return;
   }
+  try {
+    new Notification(title, opts);
+  } catch (e) {}
 }
 
 function updateWebNotificationButton() {
@@ -3153,6 +3513,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
   // Tabs
   on("tab-alerts-btn", "click", () => switchTab("alerts"));
+  on("tab-no-result-btn", "click", () => switchTab("no-result"));
   on("tab-lookup-btn", "click", () => switchTab("lookup"));
   on("tab-analytics-btn", "click", () => switchTab("analytics"));
   on("tab-settings-btn", "click", () => {
@@ -3167,8 +3528,30 @@ document.addEventListener("DOMContentLoaded", () => {
   });
   on("btn-go-settings-tab", "click", () => switchTab("settings"));
   on("btn-error-settings", "click", () => switchTab("settings"));
+  on("btn-sw-reload", "click", () => window.location.reload());
   if (location.hash === "#settings") switchTab("settings");
   else if (location.hash === "#guide") switchTab("guide");
+  else if (location.hash === "#no-result") switchTab("no-result");
+
+  // Tab 2: Chưa KQ controls
+  on("nr-search-input", "input", (e) => {
+    noResultSearch = e.target.value;
+    renderNoResultTable();
+  });
+  on("nr-filter-specialist", "change", (e) => {
+    noResultSpecialist = e.target.value;
+    renderNoResultTable();
+  });
+  on("nr-btn-copy-reminder", "click", copyNoResultReminder);
+  on("nr-btn-export-excel", "click", exportNoResultExcel);
+  on("nr-btn-change-fields", "click", () => {
+    switchTab("alerts");
+    const panel = document.getElementById("alerts-fields-panel");
+    if (panel) {
+      panel.open = true;
+      panel.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
+  });
 
   // Nút Mã hồ sơ / Chi tiết / Sắp xếp cột
   document.querySelector(".main-content").addEventListener("click", (e) => {
@@ -3198,7 +3581,7 @@ document.addEventListener("DOMContentLoaded", () => {
     }
     const codeBtn = e.target.closest(".code, .btn-view-detail");
     if (codeBtn && codeBtn.dataset.code) {
-      openDetailModal(codeBtn.dataset.code);
+      openDetailModal(codeBtn.dataset.code, false, codeBtn.dataset.noResult === "1");
       return;
     }
     const drill = e.target.closest("[data-drill-status]");
@@ -3580,6 +3963,12 @@ document.addEventListener("DOMContentLoaded", () => {
     assignAssigneeColConfig = v;
     storageSet({ assignmentAssigneeCol: v });
   });
+  on("settings-no-result-sheet", "change", (e) => {
+    noResultSheetNameConfig = e.target.value.trim();
+    storageSet({ noResultSheetName: noResultSheetNameConfig });
+    updateNoResultStatusBadge(noResultMeta ? Object.assign({}, noResultMeta, { sheetName: noResultSheetNameConfig }) : { sheetName: noResultSheetNameConfig, found: false });
+    renderNoResultTable();
+  });
   on("settings-auto-sync-missing-codes", "change", (e) => {
     storageSet({ autoSyncMissingCodes: !!e.target.checked });
   });
@@ -3692,10 +4081,12 @@ document.addEventListener("DOMContentLoaded", () => {
 
       const assignSheetInput = document.getElementById("settings-assign-sheet");
       const assignSheetName = assignSheetInput ? assignSheetInput.value.trim() : HSMC.ASSIGNMENT_SHEET_NAME;
+      const nrSheetInput = document.getElementById("settings-no-result-sheet");
+      const nrTabName = nrSheetInput ? nrSheetInput.value.trim() : (noResultSheetNameConfig || HSMC.NO_RESULT_SHEET_NAME);
       const customInput = document.getElementById("settings-custom-sheets");
       const manualSheets = customInput ? customInput.value.split(/[,;\n]+/).map((s) => s.trim()).filter(Boolean) : [];
       const combinedSheets = Array.from(new Set([HSMC.SHEET_NAME].concat(scannedSheets).concat(manualSheets)))
-        .filter((s) => s && !HSMC.isAssignmentSheetName(s, assignSheetName));
+        .filter((s) => s && !HSMC.isAssignmentSheetName(s, assignSheetName) && (!nrTabName || !HSMC.isNoResultSheetName(s, nrTabName)));
       availableSheets = combinedSheets;
 
       const prevSelectedSheets = getSelectedCheckboxes("settings-sheets-container");
@@ -3810,14 +4201,19 @@ document.addEventListener("DOMContentLoaded", () => {
     const assignCodeVal = (assignCodeEl && assignCodeEl.value.trim().toUpperCase()) || HSMC.DEFAULT_ASSIGNMENT_CONFIG.codeCol;
     const assignPersonVal = (assignPersonEl && assignPersonEl.value.trim().toUpperCase()) || HSMC.DEFAULT_ASSIGNMENT_CONFIG.assigneeCol;
 
-    // Thu thập danh sách Sheet (tự động loại Sheet Phân công để không quét nhầm làm hồ sơ)
+    const nrSheetEl = document.getElementById("settings-no-result-sheet");
+    const nrSheetVal = nrSheetEl ? nrSheetEl.value.trim() : HSMC.NO_RESULT_SHEET_NAME;
+    const autoSyncEl = document.getElementById("settings-auto-sync-missing-codes");
+    const autoSyncVal = autoSyncEl ? !!autoSyncEl.checked : true;
+
+    // Thu thập danh sách Sheet (tự động loại Sheet Phân công và Chưa KQ để không quét nhầm làm hồ sơ chính)
     const customInput = document.getElementById("settings-custom-sheets");
     const manualSheets = customInput ? customInput.value.split(/[,;\n]+/).map((s) => s.trim()).filter(Boolean) : [];
     let chosenSheets = getSelectedCheckboxes("settings-sheets-container");
     if (manualSheets.length > 0) {
       chosenSheets = Array.from(new Set(chosenSheets.concat(manualSheets)));
     }
-    chosenSheets = chosenSheets.filter((s) => s && !HSMC.isAssignmentSheetName(s, assignSheetVal));
+    chosenSheets = chosenSheets.filter((s) => s && !HSMC.isAssignmentSheetName(s, assignSheetVal) && (!nrSheetVal || !HSMC.isNoResultSheetName(s, nrSheetVal)));
     if (chosenSheets.length === 0) chosenSheets = [HSMC.SHEET_NAME];
     selectedSheets = chosenSheets;
 
@@ -3848,11 +4244,14 @@ document.addEventListener("DOMContentLoaded", () => {
       enableStepTracking: enableStepTracking,
       stepDefinitions: stepDefinitions,
       sheetHeaders: needsFreshDetect ? [] : detectedSheetHeaders,
+      noResultSheetName: nrSheetVal,
+      autoSyncMissingCodes: autoSyncVal,
       assignmentSheetName: assignSheetVal,
       assignmentCodeCol: assignCodeVal,
       assignmentAssigneeCol: assignPersonVal,
       googleOAuthClientId: (document.getElementById("settings-google-client-id") ? document.getElementById("settings-google-client-id").value.trim() : googleOAuthClientId)
     };
+    noResultSheetNameConfig = nrSheetVal;
     assignSheetNameConfig = assignSheetVal;
     assignCodeColConfig = assignCodeVal;
     assignAssigneeColConfig = assignPersonVal;
@@ -4116,6 +4515,8 @@ document.addEventListener("DOMContentLoaded", () => {
       enableStepTracking: !!data.enableStepTracking,
       stepDefinitions: Array.isArray(data.stepDefinitions) ? data.stepDefinitions : [],
       sheetHeaders: Array.isArray(data.sheetHeaders) ? data.sheetHeaders : [],
+      noResultSheetName: data.noResultSheetName === undefined ? HSMC.NO_RESULT_SHEET_NAME : data.noResultSheetName,
+      autoSyncMissingCodes: data.autoSyncMissingCodes !== false,
       assignmentSheetName: data.assignmentSheetName === undefined ? HSMC.ASSIGNMENT_SHEET_NAME : data.assignmentSheetName,
       assignmentCodeCol: data.assignmentCodeCol || HSMC.DEFAULT_ASSIGNMENT_CONFIG.codeCol,
       assignmentAssigneeCol: data.assignmentAssigneeCol || HSMC.DEFAULT_ASSIGNMENT_CONFIG.assigneeCol,
@@ -4175,6 +4576,8 @@ document.addEventListener("DOMContentLoaded", () => {
         if (typeof json.enableStepTracking === "boolean") safeConfig.enableStepTracking = json.enableStepTracking;
         if (Array.isArray(json.stepDefinitions)) safeConfig.stepDefinitions = json.stepDefinitions;
         if (Array.isArray(json.sheetHeaders)) safeConfig.sheetHeaders = json.sheetHeaders.map(String);
+        if (typeof json.noResultSheetName === "string") safeConfig.noResultSheetName = json.noResultSheetName.trim();
+        if (typeof json.autoSyncMissingCodes === "boolean") safeConfig.autoSyncMissingCodes = json.autoSyncMissingCodes;
         if (typeof json.assignmentSheetName === "string") safeConfig.assignmentSheetName = json.assignmentSheetName.trim();
         if (typeof json.assignmentCodeCol === "string" && json.assignmentCodeCol.trim()) safeConfig.assignmentCodeCol = json.assignmentCodeCol.trim().toUpperCase();
         if (typeof json.assignmentAssigneeCol === "string" && json.assignmentAssigneeCol.trim()) safeConfig.assignmentAssigneeCol = json.assignmentAssigneeCol.trim().toUpperCase();
@@ -4208,8 +4611,26 @@ window.addEventListener("appinstalled", () => {
 
 if ("serviceWorker" in navigator) {
   window.addEventListener("load", () => {
-    navigator.serviceWorker.register("/sw.js").catch((err) => {
+    const showUpdateBanner = () => {
+      const b = document.getElementById("banner-sw-update");
+      if (b) b.style.display = "flex";
+    };
+    const hadController = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.register("/sw.js").then((reg) => {
+      reg.addEventListener("updatefound", () => {
+        const nextWorker = reg.installing;
+        if (!nextWorker) return;
+        nextWorker.addEventListener("statechange", () => {
+          if (nextWorker.state === "installed" && navigator.serviceWorker.controller) {
+            showUpdateBanner();
+          }
+        });
+      });
+    }).catch((err) => {
       console.log("[PWA] Service worker registration note:", err);
+    });
+    navigator.serviceWorker.addEventListener("controllerchange", () => {
+      if (hadController) showUpdateBanner();
     });
   });
 }

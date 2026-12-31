@@ -13,13 +13,14 @@
 
   const HSMC = {};
 
-  HSMC.VERSION = "1.6.1";
+  HSMC.VERSION = "1.6.2";
   HSMC.DEFAULT_SELECTED_SHEETS = ["Nhập DL"];
   HSMC.CALC_VERSION = 9; // v9: loại Đã rút/Không tiếp nhận khỏi khối lượng chuyên viên + hẹn trả hôm nay chưa quá giờ -> Sắp hết hạn + kiểm tra thiếu chuyên viên trước khi xuất Excel
 
   HSMC.DEFAULT_SHEET_URL = "https://docs.google.com/spreadsheets/d/1bXBWTDZdadH3TrJP76InWX--qj5fSC_6bYpdlg89rMo/edit?gid=342857175#gid=342857175";
 
   HSMC.SHEET_NAME = "Nhập DL";
+  HSMC.NO_RESULT_SHEET_NAME = "Chưa KQ";
   HSMC.ASSIGNMENT_SHEET_NAME = "Phân công";
   HSMC.UNASSIGNED_LABEL = "Chưa phân công";
   HSMC.NON_SPECIALIST_LABELS = ["Đã rút hồ sơ", "Không được tiếp nhận", "Chưa phân công"];
@@ -149,6 +150,32 @@
       "advFilingTo="
     ];
     return `${HSMC.DOSSIER_SEARCH_BASE_URL}?${params.join("&")}`;
+  };
+
+  // Link xử lý trực tiếp hồ sơ trên Một Cửa điện tử (dùng riêng cho tab "Chưa KQ")
+  HSMC.DOSSIER_PROCESSING_BASE_URL = "https://motcuannmt.mae.gov.vn/vi/dossier/processing";
+
+  /**
+   * Tạo link mở hồ sơ đang xử lý trên Cổng Một Cửa điện tử theo mã hồ sơ
+   * @param {string} code Mã hồ sơ
+   * @returns {string} URL xử lý
+   */
+  HSMC.buildDossierProcessingUrl = function (code) {
+    const cleanCode = code ? String(code).trim() : "";
+    return `${HSMC.DOSSIER_PROCESSING_BASE_URL}?code=${encodeURIComponent(cleanCode)}`;
+  };
+
+  // Link tra cứu văn bản trên Hệ thống Quản lý văn bản & Điều hành Đồng Tháp (VPDT)
+  HSMC.VPDT_SEARCH_BASE_URL = "https://vpdt.dongthap.gov.vn/vi/document-process/list/5f714e2014da8fc5f9218362";
+
+  /**
+   * Tạo link tra cứu VPDT Đồng Tháp theo Chủ hồ sơ (ưu tiên Cột I, fallback Cột J Người nộp).
+   * Trả về chuỗi rỗng "" nếu cả hai đều trống.
+   */
+  HSMC.buildVpdtSearchUrl = function (ownerName, fallbackSubmitter) {
+    const keyword = String(ownerName || "").trim() || String(fallbackSubmitter || "").trim();
+    if (!keyword) return "";
+    return `${HSMC.VPDT_SEARCH_BASE_URL}?keyword=${encodeURIComponent(keyword)}`;
   };
 
   // 4 trạng thái Cột L được xem là đã kết thúc theo đúng công thức Google Sheet (khi Cột H trống)
@@ -2201,6 +2228,16 @@
   };
 
   /**
+   * Kiểm tra tên trang tính có phải là Sheet "Chưa KQ" (không phân biệt hoa/thường và dấu)
+   */
+  HSMC.isNoResultSheetName = function (sheetName, customNoResultSheetName) {
+    const target = normalizeViText(customNoResultSheetName || HSMC.NO_RESULT_SHEET_NAME);
+    const current = normalizeViText(sheetName);
+    if (!target || !current) return false;
+    return current === target;
+  };
+
+  /**
    * Tìm dòng tiêu đề và vị trí cột Số/Mã hồ sơ (mặc định Cột B) + Chuyên viên phân công (mặc định Cột C)
    */
   HSMC.detectAssignmentHeader = function (rows) {
@@ -2450,22 +2487,96 @@
   };
 
   /**
+   * Tải CSV Sheet "Chưa KQ" theo đúng gid (tránh tuyệt đối fallback nhầm sang Sheet 1 "Nhập DL").
+   * - Trả về null nếu không tìm thấy tab "Chưa KQ" (hoặc đang tắt).
+   * - Trả về { sheetName, found: true, rows: [] } nếu tab tồn tại nhưng hiện đang trống.
+   */
+  HSMC.fetchNoResultSheetCSV = async function (url, sheetName, fetchText) {
+    if (!url || !HSMC.isValidSheetUrl(url)) return null;
+    const targetName = sheetName === undefined || sheetName === null
+      ? HSMC.NO_RESULT_SHEET_NAME
+      : String(sheetName).trim();
+    if (!targetName) return null;
+
+    const sheetId = HSMC.getSheetId(url);
+    const findMappedSheet = (name) => {
+      const gidMap = (HSMC._sheetGidMapById && sheetId && HSMC._sheetGidMapById[sheetId]) || null;
+      if (!gidMap) return null;
+      if (gidMap[name]) return { name, gid: gidMap[name] };
+      const normTarget = normalizeViText(name);
+      const keys = Object.keys(gidMap);
+      for (let i = 0; i < keys.length; i++) {
+        if (normalizeViText(keys[i]) === normTarget) {
+          return { name: keys[i], gid: gidMap[keys[i]] };
+        }
+      }
+      return null;
+    };
+
+    let mapped = findMappedSheet(targetName);
+    if (!mapped) {
+      try {
+        await HSMC.fetchSheetNames(url, fetchText);
+        mapped = findMappedSheet(targetName);
+      } catch (e) {}
+    }
+    if (!mapped || !mapped.gid) return null;
+
+    const base = "https://docs.google.com/spreadsheets/d/" + sheetId;
+    const candidates = [
+      `${base}/export?format=csv&gid=${mapped.gid}`,
+      `${base}/gviz/tq?tqx=out:csv&gid=${mapped.gid}`
+    ];
+
+    let gotValidEmpty = false;
+    for (let i = 0; i < candidates.length; i++) {
+      let text = null;
+      try {
+        text = await fetchText(candidates[i]);
+      } catch (e) {
+        text = null;
+      }
+      if (text === null || text === undefined) continue;
+      const trimmed = String(text).trim();
+      if (!trimmed) {
+        gotValidEmpty = true;
+        continue;
+      }
+      if (/^<!DOCTYPE/i.test(trimmed) || /^<html/i.test(trimmed) || trimmed.includes("accounts.google.com")) continue;
+      if (trimmed.includes("google.visualization.Query.setResponse") && trimmed.includes('"status":"error"')) continue;
+      const rows = HSMC.parseFullCSV(text);
+      return { sheetName: mapped.name, found: true, csvText: text, rows };
+    }
+
+    if (gotValidEmpty) {
+      return { sheetName: mapped.name, found: true, csvText: "", rows: [] };
+    }
+    return null;
+  };
+
+  /**
    * Quy trình đầy đủ: hỗ trợ đơn sheet hoặc đa sheet tùy cấu hình selectedSheets,
-   * đồng thời tự động đọc Sheet "Phân công" để ghép Chuyên viên phụ trách theo Mã hồ sơ.
+   * tự động đọc Sheet "Phân công" để ghép Chuyên viên phụ trách theo Mã hồ sơ,
+   * và đọc riêng Sheet "Chưa KQ" (không gộp vào allDossiers / KPI).
    */
   HSMC.runCheck = async function (sheetUrl, config, fetchText, now) {
     config = config || {};
     var assignSheetName = config.assignmentSheetName === undefined
       ? HSMC.ASSIGNMENT_SHEET_NAME
       : String(config.assignmentSheetName).trim();
+    var noResultSheetName = config.noResultSheetName === undefined
+      ? HSMC.NO_RESULT_SHEET_NAME
+      : String(config.noResultSheetName).trim();
 
     var rawSelected = Array.isArray(config.selectedSheets) && config.selectedSheets.length > 0
       ? config.selectedSheets.filter(Boolean)
       : [HSMC.SHEET_NAME];
-    // Không đọc Sheet "Phân công" như một sheet danh sách hồ sơ chính
-    var selectedSheets = assignSheetName
-      ? rawSelected.filter(function (s) { return !HSMC.isAssignmentSheetName(s, assignSheetName); })
-      : rawSelected;
+    // Không đọc Sheet "Phân công" và "Chưa KQ" như sheet danh sách hồ sơ chính
+    var selectedSheets = rawSelected.filter(function (s) {
+      if (assignSheetName && HSMC.isAssignmentSheetName(s, assignSheetName)) return false;
+      if (noResultSheetName && HSMC.isNoResultSheetName(s, noResultSheetName)) return false;
+      return true;
+    });
     if (selectedSheets.length === 0) selectedSheets = [HSMC.SHEET_NAME];
 
     var res;
@@ -2515,6 +2626,7 @@
         assigneeCol: config.assignmentAssigneeCol || HSMC.DEFAULT_ASSIGNMENT_CONFIG.assigneeCol
       }
     };
+    var assignMap = null;
     if (assignSheetName) {
       try {
         var assignData = await HSMC.fetchAssignmentSheetCSV(sheetUrl, assignSheetName, fetchText);
@@ -2523,7 +2635,8 @@
             codeCol: config.assignmentCodeCol,
             assigneeCol: config.assignmentAssigneeCol
           });
-          var matched = HSMC.applyAssignments(res.allDossiers, res.alertRecords, parsedAssign.map);
+          assignMap = parsedAssign.map;
+          var matched = HSMC.applyAssignments(res.allDossiers, res.alertRecords, assignMap);
           assignmentMeta = {
             sheetName: assignData.sheetName,
             found: true,
@@ -2542,7 +2655,46 @@
       HSMC.applyAssignments(res.allDossiers, res.alertRecords, null);
     }
 
+    // Đọc riêng Sheet "Chưa KQ" (không gộp vào allDossiers / KPI, vẫn ghép Chuyên viên từ "Phân công")
+    var noResultDossiers = [];
+    var noResultMeta = {
+      sheetName: noResultSheetName,
+      found: false,
+      totalRaw: 0,
+      matchedSpecialists: 0
+    };
+    if (noResultSheetName) {
+      try {
+        var nrData = await HSMC.fetchNoResultSheetCSV(sheetUrl, noResultSheetName, fetchText);
+        if (nrData && nrData.found) {
+          noResultMeta.sheetName = nrData.sheetName;
+          noResultMeta.found = true;
+          if (Array.isArray(nrData.rows) && nrData.rows.length > 1) {
+            var nrConfig = Object.assign({}, config, {
+              selectedFields: [],
+              selectedStatuses: []
+            });
+            var nrRes = HSMC.processRows(nrData.rows, nrConfig, now, nrData.sheetName);
+            var seenNr = new Set();
+            (nrRes.allDossiers || []).forEach(function (item) {
+              if (!item || !item.maHoSo) return;
+              var norm = HSMC.normalizeDossierCode(item.maHoSo);
+              if (norm && seenNr.has(norm)) return;
+              if (norm) seenNr.add(norm);
+              item._isNoResult = true;
+              noResultDossiers.push(item);
+            });
+            var nrMatched = HSMC.applyAssignments(noResultDossiers, [], assignMap);
+            noResultMeta.totalRaw = noResultDossiers.length;
+            noResultMeta.matchedSpecialists = nrMatched;
+          }
+        }
+      } catch (e) {}
+    }
+
     res.assignmentMeta = assignmentMeta;
+    res.noResultDossiers = noResultDossiers;
+    res.noResultMeta = noResultMeta;
     return res;
   };
 
@@ -3486,6 +3638,105 @@
     return [
       xlsxBuildDetailSheet("Danh_sach_ho_so", "DANH SÁCH HỒ SƠ CHI TIẾT ĐÃ LỌC", filterSummary, list, holidaySet, now),
       xlsxBuildStatusSummarySheet("Tong_hop_trang_thai", "TỔNG HỢP SỐ LƯỢNG TRẠNG THÁI HỒ SƠ THEO BỘ LỌC", filterSummary, list)
+    ];
+  };
+
+  /**
+   * Tạo tệp Excel 2 sheet cho danh sách hồ sơ "Chưa KQ" (thiếu file kết quả đính kèm):
+   * 1. Danh_sach_Chua_KQ (kèm link xử lý Một Cửa & link tra cứu VPDT Đồng Tháp)
+   * 2. Tong_hop_Chuyen_vien
+   */
+  HSMC.buildNoResultExcelSheets = function (opts) {
+    opts = opts || {};
+    const list = Array.isArray(opts.list) ? opts.list : [];
+    const now = opts.now || new Date();
+    const filterSummary = opts.filterSummary || ("Ngày xuất: " + HSMC.formatDateTimeVN(now.toISOString()));
+
+    const headers = [
+      "STT", "Mã hồ sơ", "Chủ hồ sơ", "Người nộp", "Số điện thoại",
+      "Chuyên viên phụ trách", "Tên thủ tục hành chính", "Lĩnh vực",
+      "Ngày tiếp nhận", "Ngày hẹn trả", "Trạng thái (Cột L)",
+      "Link xử lý Một Cửa", "Link tra cứu VPDT"
+    ];
+    const lastCol = HSMC.indexToColLetter(headers.length - 1);
+    const detailRows = [
+      { height: 26, cells: [{ v: "DANH SÁCH HỒ SƠ CHƯA CÓ FILE KẾT QUẢ (CHƯA KQ)", s: 1 }] },
+      { height: 22, cells: [{ v: filterSummary, s: 2 }] },
+      { height: 8, cells: [] },
+      { height: 26, cells: headers.map((h) => ({ v: h, s: 3 })) }
+    ];
+    list.forEach((item, idx) => {
+      const specLabel = HSMC.getSpecialistDisplayLabel(item) || HSMC.UNASSIGNED_LABEL;
+      const procUrl = item.maHoSo ? HSMC.buildDossierProcessingUrl(item.maHoSo) : "";
+      const vpdtUrl = HSMC.buildVpdtSearchUrl(item.chuHoSo, item.nguoiNop);
+      detailRows.push({
+        cells: [
+          { v: idx + 1, t: "n", s: 5 },
+          { v: item.maHoSo || "", s: 4 },
+          { v: item.chuHoSo || "", s: 4 },
+          { v: item.nguoiNop || "", s: 4 },
+          { v: item.soDienThoai || "", s: 5 },
+          { v: specLabel, s: 4 },
+          { v: item.tenThuTuc || "", s: 4 },
+          { v: item.tenLinhVuc || "", s: 4 },
+          { v: item.ngayTiepNhan || "", s: 5 },
+          { v: item.ngayHenTra || "", s: 5 },
+          { v: item.trangThaiHoSo || "", s: 5 },
+          { v: procUrl, s: 4 },
+          { v: vpdtUrl, s: 4 }
+        ]
+      });
+    });
+
+    const specMap = new Map();
+    list.forEach((item) => {
+      const label = HSMC.getSpecialistDisplayLabel(item) || HSMC.UNASSIGNED_LABEL;
+      specMap.set(label, (specMap.get(label) || 0) + 1);
+    });
+    const specRowsData = Array.from(specMap.entries())
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], "vi"));
+    const sumHeaders = ["STT", "Chuyên viên phụ trách", "Số hồ sơ chưa có file KQ", "Tỷ lệ"];
+    const sumRows = [
+      { height: 26, cells: [{ v: "TỔNG HỢP HỒ SƠ CHƯA KQ THEO CHUYÊN VIÊN", s: 1 }] },
+      { height: 22, cells: [{ v: filterSummary, s: 2 }] },
+      { height: 8, cells: [] },
+      { height: 26, cells: sumHeaders.map((h) => ({ v: h, s: 3 })) }
+    ];
+    specRowsData.forEach(([spec, count], idx) => {
+      sumRows.push({
+        cells: [
+          { v: idx + 1, t: "n", s: 5 },
+          { v: spec, s: 4 },
+          { v: count, t: "n", s: 6 },
+          { v: list.length ? count / list.length : 0, t: "n", s: 7 }
+        ]
+      });
+    });
+    sumRows.push({
+      cells: [
+        { v: "", s: 8 },
+        { v: "TỔNG CỘNG", s: 8 },
+        { v: list.length, t: "n", s: 9 },
+        { v: list.length ? 1 : 0, t: "n", s: 10 }
+      ]
+    });
+
+    return [
+      {
+        name: "Danh_sach_Chua_KQ",
+        rows: detailRows,
+        colWidths: [6, 22, 28, 22, 15, 22, 42, 24, 18, 18, 18, 45, 45],
+        merges: [`A1:${lastCol}1`, `A2:${lastCol}2`],
+        autoFilter: `A4:${lastCol}${Math.max(4, 4 + list.length)}`,
+        freezeRows: 4
+      },
+      {
+        name: "Tong_hop_Chuyen_vien",
+        rows: sumRows,
+        colWidths: [6, 30, 24, 12],
+        merges: ["A1:D1", "A2:D2"],
+        freezeRows: 4
+      }
     ];
   };
 

@@ -424,14 +424,60 @@
       .nav-actions { gap: 4px; }
       .nav-actions .btn-hide-mobile-label .btn-label { display: none; }
       .nav-actions .btn-hide-mobile-label, .btn-nav-icon { padding: 0; width: 30px; min-width: 30px; height: 30px; justify-content: center; }
-      .nav-tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; width: 100%; }
-      .tab-btn { justify-content: center; padding: 0 6px; font-size: 12px; white-space: nowrap; }
-      .tab-btn .badge-pill { padding: 1px 5px; font-size: 10px; }
+      .nav-tabs { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; width: 100%; }
+      .tab-btn { justify-content: center; padding: 0 8px; font-size: 12px; white-space: nowrap; }
+      .tab-btn .badge-pill { padding: 1px 6px; font-size: 10.5px; }
       .excel-export-group { border-left: none; padding-left: 0; margin-left: 0; width: 100%; }
       .excel-export-group .btn { flex: 1; justify-content: center; }
       .drawer-body { padding: 12px; }
       .drawer-footer .settings-actions { justify-content: stretch; }
       .drawer-footer .settings-actions .btn { flex: 1; justify-content: center; }
+    }
+    .link-vpdt {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      font-size: 11px;
+      font-weight: 600;
+      color: #0369a1;
+      background: #e0f2fe;
+      border: 1px solid #bae6fd;
+      padding: 1px 6px;
+      border-radius: 4px;
+      text-decoration: none;
+      margin-top: 3px;
+      white-space: nowrap;
+    }
+    .link-vpdt:hover {
+      background: #bae6fd;
+      color: #0c4a6e;
+    }
+    .shared-filter-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background: #eff6ff;
+      border: 1px solid #bfdbfe;
+      color: #1e40af;
+      border-radius: 20px;
+      padding: 4px 10px;
+      font-size: 12px;
+      font-weight: 600;
+    }
+    .sw-update-banner {
+      background: #eff6ff;
+      border: 1px solid #bfdbfe;
+      border-left: 4px solid #2563eb;
+      padding: 9px 14px;
+      border-radius: 8px;
+      margin-bottom: 12px;
+      color: #1e3a8a;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      font-size: 12.5px;
     }
     .header-status-mobile-row { display: none; }
     @media (max-width: 760px) {
@@ -1829,11 +1875,15 @@
       <span id="header-status-msg-mobile">Đang chờ kết nối Google Sheet…</span>
     </div>
 
-    <!-- 3 tab chức năng chính -->
+    <!-- 4 tab chức năng chính -->
     <nav class="nav-tabs" role="tablist" aria-label="Chức năng chính">
       <button type="button" class="tab-btn active" id="tab-alerts-btn" role="tab" aria-selected="true">
         <span>🚨 Cảnh báo</span>
         <span class="badge-pill badge-danger" id="nav-alert-count" style="display: none;">0</span>
+      </button>
+      <button type="button" class="tab-btn" id="tab-no-result-btn" role="tab" aria-selected="false">
+        <span>📎 Chưa KQ</span>
+        <span class="badge-pill badge-warning" id="nav-no-result-count" style="display: none;">0</span>
       </button>
       <button type="button" class="tab-btn" id="tab-lookup-btn" role="tab" aria-selected="false">
         <span>🔍 Tra cứu</span>
@@ -1855,6 +1905,12 @@
 
   <!-- Khung nội dung chính -->
   <main class="main-content">
+    <!-- Thông báo khi có phiên bản PWA mới -->
+    <div id="banner-sw-update" class="sw-update-banner" style="display: none;" role="status" aria-live="polite">
+      <div><b>✨ Đã có phiên bản mới:</b> Tải lại trang để áp dụng các cải tiến và bản sửa lỗi mới nhất.</div>
+      <button type="button" id="btn-sw-reload" class="btn btn-primary btn-sm">🔄 Tải lại ngay</button>
+    </div>
+
     <!-- Cảnh báo nếu chưa cấu hình link sheet -->
     <div id="banner-sheet-missing" class="banner-warning" style="display: none;">
       <div>
@@ -1940,7 +1996,62 @@
       </div>
     </section>
 
-    <!-- VIEW 2: TRA CỨU TOÀN BỘ HỒ SƠ -->
+    <!-- VIEW 2: CHƯA CÓ FILE KẾT QUẢ (SHEET "CHƯA KQ") -->
+    <section id="view-no-result" style="display: none;">
+      <div class="summary-bar">
+        <div class="badges-group">
+          <div id="nr-badge-total" class="badge-pill badge-warning">📎 Thiếu file KQ: —</div>
+          <div id="nr-badge-unassigned" class="badge-pill badge-total">👤 Chưa phân công: —</div>
+          <div class="shared-filter-chip" id="nr-shared-field-chip" title="Áp dụng chung bộ lọc Lĩnh vực (Cột D) với tab Cảnh báo">
+            <span id="nr-shared-field-text">📂 Lĩnh vực: Tất cả</span>
+            <button type="button" id="nr-btn-change-fields" class="btn btn-secondary btn-xs" style="padding: 1px 6px; font-size: 10.5px;">Đổi</button>
+          </div>
+        </div>
+        <div id="nr-last-check-text" style="color: #64748b; font-size: 12px;">Nguồn: Sheet "Chưa KQ"</div>
+      </div>
+
+      <div class="toolbar">
+        <div class="search-input-wrap">
+          <span class="search-icon">🔍</span>
+          <input type="text" id="nr-search-input" placeholder="Tìm nhanh trong Chưa KQ (Mã hồ sơ, Chủ hồ sơ, Người nộp, Chuyên viên, Tên thủ tục)...">
+        </div>
+        <select id="nr-filter-specialist" class="filter-select" style="min-width: 175px;" aria-label="Chuyên viên phụ trách">
+          <option value="">-- Tất cả Chuyên viên --</option>
+        </select>
+        <div class="toolbar-actions" style="display: flex; gap: 6px; flex-wrap: wrap;">
+          <button type="button" id="nr-btn-copy-reminder" class="btn btn-secondary btn-sm" title="Sao chép danh sách nhắc đính kèm file kết quả (gom theo chuyên viên, kèm link xử lý) để dán Zalo/Email">📋 Sao chép DS nhắc</button>
+          <button type="button" id="nr-btn-export-excel" class="btn btn-success btn-sm" title="Xuất danh sách Chưa KQ và tổng hợp theo chuyên viên ra Excel (.xlsx)">📥 Xuất Excel</button>
+        </div>
+      </div>
+
+      <div class="table-container">
+        <table>
+          <thead>
+            <tr>
+              <th style="width: 44px;">STT</th>
+              <th class="sortable" data-sort-table="no-result" data-sort-key="maHoSo" data-sort-default="asc" tabindex="0" aria-sort="none">Mã hồ sơ <span class="sort-icon" aria-hidden="true">⇅</span></th>
+              <th class="sortable" data-sort-table="no-result" data-sort-key="citizen" data-sort-default="asc" tabindex="0" aria-sort="none">Chủ hồ sơ / Người nộp <span class="sort-icon" aria-hidden="true">⇅</span></th>
+              <th class="sortable" data-sort-table="no-result" data-sort-key="tenThuTuc" data-sort-default="asc" tabindex="0" aria-sort="none">Tên thủ tục hành chính <span class="sort-icon" aria-hidden="true">⇅</span></th>
+              <th class="sortable" data-sort-table="no-result" data-sort-key="tenLinhVuc" data-sort-default="asc" tabindex="0" aria-sort="none">Lĩnh vực (Cột D) <span class="sort-icon" aria-hidden="true">⇅</span></th>
+              <th class="sortable" data-sort-table="no-result" data-sort-key="chuyenVien" data-sort-default="asc" tabindex="0" aria-sort="none">Chuyên viên <span class="sort-icon" aria-hidden="true">⇅</span></th>
+              <th class="sortable" data-sort-table="no-result" data-sort-key="trangThaiHoSo" data-sort-default="asc" tabindex="0" aria-sort="none">Trạng thái (Cột L) <span class="sort-icon" aria-hidden="true">⇅</span></th>
+              <th class="sortable" data-sort-table="no-result" data-sort-key="ngayHenTra" data-sort-default="asc" tabindex="0" aria-sort="none">Hẹn trả <span class="sort-icon" aria-hidden="true">⇅</span></th>
+              <th class="center">Hành động</th>
+            </tr>
+          </thead>
+          <tbody id="nr-tbody">
+            <!-- Render động từ app.js -->
+          </tbody>
+        </table>
+        <div id="nr-empty" class="empty-state" style="display: none;">
+          <div class="empty-icon">🎉</div>
+          <div class="empty-title" id="nr-empty-title">Hiện chưa có hồ sơ nào thiếu file kết quả trong sheet "Chưa KQ".</div>
+          <div id="nr-empty-desc" style="font-size: 12.5px;">Các hồ sơ cần đính kèm file kết quả từ sheet "Chưa KQ" sẽ hiển thị tự động tại đây.</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- VIEW 3: TRA CỨU TOÀN BỘ HỒ SƠ -->
     <section id="view-lookup" style="display: none;">
       <div class="toolbar">
         <div class="search-input-wrap">
@@ -2439,6 +2550,22 @@
             <input type="checkbox" id="settings-auto-sync-missing-codes" checked>
             <span>Tự động thêm mã hồ sơ còn thiếu từ <b>"Nhập DL"</b> vào Sheet <b>"Phân công"</b> khi làm mới dữ liệu <i>(yêu cầu đã đăng nhập Google OAuth)</i></span>
           </label>
+        </div>
+
+        <!-- 1a-2b. Cấu hình Sheet Chưa KQ -->
+        <div class="card">
+          <div class="card-title" style="justify-content: space-between; flex-wrap: wrap; gap: 6px;">
+            <span>📎 Sheet "Chưa KQ" (Hồ sơ thiếu file kết quả)</span>
+            <span id="settings-no-result-status-badge" class="badge-pill badge-total" style="font-size: 11px; padding: 2px 8px;">Mặc định: Sheet "Chưa KQ"</span>
+          </div>
+          <div style="font-size: 12px; color: #475569; margin-bottom: 10px;">
+            Đọc riêng danh sách hồ sơ chưa có file kết quả để đính kèm kết thúc quy trình (cấu trúc cột giống <b>"Nhập DL"</b>). Không gộp vào KPI/Tra cứu nhưng vẫn tự động ghép <b>Chuyên viên</b> từ Sheet "Phân công" và lọc theo Lĩnh vực (Cột D) của tab Cảnh báo.
+          </div>
+          <div class="form-group" style="margin-bottom: 0;">
+            <label for="settings-no-result-sheet">Tên Sheet Chưa KQ:</label>
+            <input type="text" id="settings-no-result-sheet" class="form-control" style="height: var(--ctl-h);" value="Chưa KQ" placeholder="Chưa KQ (để trống nếu tắt)" spellcheck="false" autocomplete="off">
+            <div class="hint">Để trống tên Sheet nếu muốn tắt thông báo và tab theo dõi hồ sơ chưa có file kết quả.</div>
+          </div>
         </div>
 
         <!-- 1a-3. Kết nối Google OAuth 2.0 (Ghi trực tiếp phân công lên Google Sheets API v4) -->
@@ -3100,12 +3227,19 @@
         <button type="button" class="modal-close" data-close-modal="detail-modal" aria-label="Đóng">✕</button>
       </div>
       <div class="modal-body" id="modal-content"></div>
-      <div class="modal-footer" style="display: flex; justify-content: space-between; align-items: center; gap: 8px;">
-        <a id="modal-btn-open-portal" href="#" target="_blank" rel="noopener noreferrer" class="btn btn-primary" style="display: inline-flex; align-items: center; gap: 6px; text-decoration: none; font-weight: 600;">
-          <span>🌐 Mở trên Một Cửa</span>
-        </a>
-        <button type="button" id="btn-back-to-export-missing" class="btn btn-primary" style="display: none;">← Quay lại DS thiếu CV</button>
-        <button type="button" class="btn btn-secondary" data-close-modal="detail-modal">Đóng cửa sổ</button>
+      <div class="modal-footer" style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;">
+        <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
+          <a id="modal-btn-open-portal" href="#" target="_blank" rel="noopener noreferrer" class="btn btn-primary" style="display: inline-flex; align-items: center; gap: 6px; text-decoration: none; font-weight: 600;">
+            <span id="modal-btn-open-portal-label">🌐 Mở trên Một Cửa</span>
+          </a>
+          <a id="modal-btn-open-vpdt" href="#" target="_blank" rel="noopener noreferrer" class="btn btn-secondary" style="display: inline-flex; align-items: center; gap: 6px; text-decoration: none; font-weight: 600;">
+            <span>📄 Tra cứu VPDT</span>
+          </a>
+        </div>
+        <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
+          <button type="button" id="btn-back-to-export-missing" class="btn btn-primary" style="display: none;">← Quay lại DS thiếu CV</button>
+          <button type="button" class="btn btn-secondary" data-close-modal="detail-modal">Đóng cửa sổ</button>
+        </div>
       </div>
     </div>
   </div>
@@ -3127,8 +3261,8 @@
 
   <div id="toast-container" aria-live="polite"></div>
 
-  <script src="core.js?v=1.6.1"></script>
-  <script src="charts.js?v=1.6.1"></script>
-  <script src="app.js?v=1.6.1"></script>
+  <script src="core.js?v=1.6.2"></script>
+  <script src="charts.js?v=1.6.2"></script>
+  <script src="app.js?v=1.6.2"></script>
 </body>
 </html>
